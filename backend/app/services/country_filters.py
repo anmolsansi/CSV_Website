@@ -1,6 +1,9 @@
 """Validation and normalization for the additive Dashboard country filter."""
 from dataclasses import dataclass
-from typing import Literal
+from typing import Callable, Literal
+
+from sqlalchemy import or_
+from sqlalchemy.sql.elements import ColumnElement
 
 
 CountryMode = Literal["include", "exclude"]
@@ -68,3 +71,15 @@ def resolve_country_filter(
         # Do not reinterpret or normalize the legacy scalar as a new list.
         return CountryFilter("include", (legacy_country,))
     return CountryFilter(normalized_mode, countries)
+
+
+def country_predicate(
+    selection: CountryFilter,
+    match_country: Callable[[str], ColumnElement[bool]],
+) -> ColumnElement[bool] | None:
+    """Compose existing whole-token match expressions for country inclusion."""
+    if selection.mode != "include":
+        raise ValueError("Unsupported country predicate mode")
+    if not selection.countries:
+        return None
+    return or_(*(match_country(country) for country in selection.countries))
