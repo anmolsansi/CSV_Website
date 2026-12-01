@@ -84,3 +84,27 @@ def country_predicate(
         return None
     matches = or_(*(match_country(country) for country in selection.countries))
     return not_(matches) if selection.mode == "exclude" else matches
+
+
+def normalize_saved_country_filters(filters: dict) -> dict:
+    """Validate new saved-view country keys; leave unrelated legacy views untouched."""
+    aliases = {
+        "locationCountry": "location_country",
+        "locationCountryMode": "location_country_mode",
+        "locationCountries": "location_countries",
+    }
+    new_keys = {"locationCountryMode", "locationCountries", "location_country_mode", "location_countries"}
+    if not new_keys.intersection(filters):
+        return filters
+    normalized = dict(filters)
+    for alias, canonical in aliases.items():
+        if alias in normalized:
+            if canonical in normalized:
+                raise ValueError("Conflicting saved-view country keys")
+            normalized[canonical] = normalized.pop(alias)
+    resolve_country_filter(
+        normalized.get("location_country"),
+        normalized.get("location_country_mode"),
+        normalized.get("location_countries"),
+    )
+    return normalized

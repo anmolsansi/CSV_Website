@@ -22,6 +22,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 from ..schemas import ApplyPilotResultIn, BulkFromRowsIn, BulkUpdateIn, JobTrackUpdateIn, SavedViewIn, SessionIn, SessionUpdateIn
 from ..services.capture import transfer_capture_notes
+from ..services.country_filters import normalize_saved_country_filters
 from ..services.job_identity import (
     APPLICATION_MATCH_LIMIT,
     APPLICATION_MATCH_SCAN_LIMIT,
@@ -1271,15 +1272,25 @@ def list_views(view_type: str | None = Query(None), db: Session = Depends(get_db
     return [{"id": v.id, "name": v.name, "view_type": v.view_type, "filters": v.filters, "is_pinned": v.is_pinned, "created_at": v.created_at} for v in views]
 
 
+def _validated_view_filters(view_type: str, filters: dict) -> dict:
+    if view_type != "job_links":
+        return filters
+    try:
+        return normalize_saved_country_filters(filters)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post("/views")
 def create_view(payload: SavedViewIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    filters = _validated_view_filters(payload.view_type, payload.filters)
     existing = db.query(SavedView).filter_by(user_id=user.id, name=payload.name, view_type=payload.view_type).first()
     if existing:
-        existing.filters = payload.filters
+        existing.filters = filters
         db.commit()
         db.refresh(existing)
         return {"id": existing.id, "name": existing.name, "view_type": existing.view_type, "filters": existing.filters, "is_pinned": existing.is_pinned, "created_at": existing.created_at}
-    view = SavedView(user_id=user.id, name=payload.name, view_type=payload.view_type, filters=payload.filters)
+    view = SavedView(user_id=user.id, name=payload.name, view_type=payload.view_type, filters=filters)
     db.add(view)
     db.commit()
     db.refresh(view)
@@ -1311,7 +1322,7 @@ def duplicate_view(view_id: int, db: Session = Depends(get_db), user: User = Dep
         raise HTTPException(404, "View not found")
     new_view = SavedView(
         user_id=user.id, name=f"{original.name} (copy)",
-        view_type=original.view_type, filters=original.filters,
+        view_type=original.view_type, filters=_validated_view_filters(original.view_type, original.filters),
     )
     db.add(new_view)
     db.commit()

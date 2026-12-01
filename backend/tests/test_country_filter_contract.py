@@ -64,3 +64,26 @@ def test_resolve_additive_country_filter():
 def test_resolve_invalid_or_conflicting_country_filters(legacy, mode, countries):
     with pytest.raises(ValueError):
         resolve_country_filter(legacy, mode, countries)
+
+
+def test_saved_country_filters_normalize_new_keys_without_mutating_input():
+    from app.services.country_filters import normalize_saved_country_filters
+
+    original = {"locationCountryMode": "exclude", "locationCountries": "India;Canada", "ats_group": "lever"}
+    assert normalize_saved_country_filters(original) == {"location_country_mode": "exclude", "location_countries": "India;Canada", "ats_group": "lever"}
+    assert original["locationCountryMode"] == "exclude"
+    legacy = {"locationCountry": "India", "q": "Engineer"}
+    assert normalize_saved_country_filters(legacy) == legacy
+
+
+@pytest.mark.parametrize("filters", [
+    {"location_country_mode": "bad", "location_countries": "India"},
+    {"location_country_mode": "exclude", "locationCountryMode": "include"},
+    {"location_countries": ["India", "Canada"]},
+    {"location_country": "India", "locationCountries": "Canada"},
+])
+def test_saved_country_filters_reject_invalid_new_values(filters):
+    from app.services.country_filters import normalize_saved_country_filters
+
+    with pytest.raises(ValueError):
+        normalize_saved_country_filters(filters)
