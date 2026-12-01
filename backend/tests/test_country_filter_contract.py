@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.country_filters import CountryFilter, normalize_country_mode, parse_country_list
+from app.services.country_filters import CountryFilter, normalize_country_mode, parse_country_list, resolve_country_filter
 
 
 def test_default_country_filter_is_unrestricted():
@@ -47,3 +47,20 @@ def test_country_list_bounds_before_deduplication(value):
 def test_country_list_accepts_boundaries():
     assert parse_country_list("a" * 128) == ("a" * 128,)
     assert parse_country_list(";".join(["India"] * 250)) == ("India",)
+
+
+def test_resolve_legacy_country_without_reinterpreting_it():
+    assert resolve_country_filter(" India ; Canada ", None, None) == CountryFilter("include", (" India ; Canada ",))
+    assert resolve_country_filter("India", None, "") == CountryFilter("include", ("India",))
+
+
+def test_resolve_additive_country_filter():
+    assert resolve_country_filter(None, None, "India;Canada") == CountryFilter("include", ("India", "Canada"))
+    assert resolve_country_filter(None, "exclude", "India;Canada") == CountryFilter("exclude", ("India", "Canada"))
+    assert resolve_country_filter(None, "exclude", "") == CountryFilter("exclude", ())
+
+
+@pytest.mark.parametrize("legacy, mode, countries", [("India", "include", "Canada"), ("India", "exclude", ""), ("India", "exclude", "Canada"), ([], None, None), (None, "invalid", None)])
+def test_resolve_invalid_or_conflicting_country_filters(legacy, mode, countries):
+    with pytest.raises(ValueError):
+        resolve_country_filter(legacy, mode, countries)

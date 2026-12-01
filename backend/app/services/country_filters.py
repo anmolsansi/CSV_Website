@@ -50,3 +50,21 @@ def parse_country_list(value: str | None) -> tuple[str, ...]:
         key = country.casefold().replace(" ", "").replace("\t", "")
         unique.setdefault(key, country)
     return tuple(unique.values())
+
+
+def resolve_country_filter(
+    legacy_country: str | None,
+    mode: str | None,
+    country_list: str | None,
+) -> CountryFilter:
+    """Resolve legacy and additive inputs without silently broadening a query."""
+    normalized_mode = normalize_country_mode(mode)
+    countries = parse_country_list(country_list)
+    if legacy_country is not None and not isinstance(legacy_country, str):
+        raise ValueError("Invalid location_country")
+    if legacy_country:
+        if countries or normalized_mode == "exclude":
+            raise ValueError("Conflicting legacy and new country filters")
+        # Do not reinterpret or normalize the legacy scalar as a new list.
+        return CountryFilter("include", (legacy_country,))
+    return CountryFilter(normalized_mode, countries)
