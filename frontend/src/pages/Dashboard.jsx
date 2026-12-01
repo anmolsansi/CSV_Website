@@ -262,6 +262,8 @@ export default function Dashboard() {
   const settledQueryRef = useRef(null)
   const requestSequenceRef = useRef(0)
   const [queryError, setQueryError] = useState(() => queryValidationMessage(initialNavigation))
+  const navigationBlockedRef = useRef(Boolean(queryValidationMessage(initialNavigation)))
+  const [loadError, setLoadError] = useState('')
 
   const orderedColumns = useMemo(
     () => mergeColumnOrder(columnOrder, columns),
@@ -284,8 +286,13 @@ export default function Dashboard() {
   }
 
   const loadRows = (nextSort = sort, nextFilters = filters, nextPage = pagination.page, nextPageSize = pagination.pageSize) => {
+    if (navigationBlockedRef.current) return Promise.resolve()
     const requestId = ++requestSequenceRef.current
     const requestQuery = dashboardStateQuery(nextSort, nextFilters, nextPage, nextPageSize)
+    settledQueryRef.current = null
+    setSelectedRowIds(new Set())
+    setDrawerRow(null)
+    setLoadError('')
     setLoading(true)
     return api.getRows(requestQuery).then((d) => {
       if (requestId !== requestSequenceRef.current) return
@@ -297,21 +304,38 @@ export default function Dashboard() {
       setCountryFilterSupported(d.country_filter_version === COUNTRY_FILTER_VERSION)
       setColumnOrder((prev) => mergeColumnOrder(prev, d.columns))
       setSelectedRowIds(new Set())
-      setPagination({ page: d.page || nextPage, pageSize: d.page_size || nextPageSize, totalCount: d.total_count || d.rows.length, hasNext: d.has_next || false })
+      setPagination({ page: d.page || nextPage, pageSize: d.page_size || nextPageSize, totalCount: d.total_count ?? d.rows.length, hasNext: d.has_next || false })
       settledQueryRef.current = requestQuery
-    }).catch(() => {
-      if (requestId === requestSequenceRef.current) toast('Could not load jobs. Please retry.', 'error')
+    }).catch((err) => {
+      if (requestId !== requestSequenceRef.current) return
+      setRows([])
+      setGroupCounts({})
+      setPagination({ ...DEFAULT_PAGINATION, page: nextPage, pageSize: nextPageSize })
+      const message = err?.message?.startsWith('Country filtering is unavailable') ? err.message : 'Could not load jobs. Please retry.'
+      if (message.startsWith('Country filtering is unavailable')) setCountryFilterSupported(false)
+      setLoadError(message)
+      toast(message, 'error')
     }).finally(() => {
       if (requestId === requestSequenceRef.current) setLoading(false)
     })
   }
 
   useEffect(() => {
+    if (navigationBlockedRef.current) {
+      setLoading(false)
+      api.getPreferences().then(preferences => {
+        setHidden(preferences.hidden_columns || [])
+        setColumnOrder(preferences.column_order || [])
+      }).catch(() => {})
+      return
+    }
+    const requestId = ++requestSequenceRef.current
     setLoading(true)
     Promise.all([
       api.getRows(dashboardStateQuery(initialNavigation.sort, initialFilters, initialNavigation.page, initialNavigation.pageSize)),
       api.getPreferences(),
     ]).then(([rowData, preferences]) => {
+      if (requestId !== requestSequenceRef.current) return
       const savedHidden = preferences.hidden_columns || []
       const savedOrder = preferences.column_order || []
       const nextOrder = mergeColumnOrder(savedOrder, rowData.columns)
@@ -325,9 +349,20 @@ export default function Dashboard() {
       setHidden(savedHidden)
       setColumnOrder(nextOrder)
       setSelectedRowIds(new Set())
-      setPagination({ page: rowData.page || initialNavigation.page, pageSize: rowData.page_size || initialNavigation.pageSize, totalCount: rowData.total_count || rowData.rows.length, hasNext: rowData.has_next || false })
+      setPagination({ page: rowData.page || initialNavigation.page, pageSize: rowData.page_size || initialNavigation.pageSize, totalCount: rowData.total_count ?? rowData.rows.length, hasNext: rowData.has_next || false })
       settledQueryRef.current = dashboardStateQuery(initialNavigation.sort, initialFilters, initialNavigation.page, initialNavigation.pageSize)
-    }).catch(() => toast('Could not load jobs. Please retry.', 'error')).finally(() => setLoading(false))
+    }).catch((err) => {
+      if (requestId !== requestSequenceRef.current) return
+      setRows([])
+      setGroupCounts({})
+      const message = err?.message?.startsWith('Country filtering is unavailable') ? err.message : 'Could not load jobs. Please retry.'
+      if (message.startsWith('Country filtering is unavailable')) setCountryFilterSupported(false)
+      setLoadError(message)
+      toast(message, 'error')
+    }).finally(() => {
+      if (requestId === requestSequenceRef.current) setLoading(false)
+    })
+    return () => { requestSequenceRef.current += 1 }
   }, [])
 
   const toggleColumn = async (col) => {
@@ -389,6 +424,11 @@ export default function Dashboard() {
   }
 
   const clearFilters = async () => {
+    if (navigationBlockedRef.current) {
+      navigationBlockedRef.current = false
+      setQueryError('')
+      window.history.replaceState({}, '', window.location.pathname)
+    }
     const nextFilters = DEFAULT_FILTERS
     setFilters(nextFilters)
     await loadRows(sort, nextFilters, 1)
@@ -686,6 +726,7 @@ export default function Dashboard() {
   }, [handleKeyDown])
 
   const clearNavigationError = () => {
+    navigationBlockedRef.current = false
     window.history.replaceState({}, '', window.location.pathname)
     setQueryError('')
     setSort(DEFAULT_SORT)
@@ -1074,6 +1115,13 @@ export default function Dashboard() {
           <div className="empty-state">
             <div className="loading-spinner" />
             <p>Loading job links...</p>
+          </div>
+        ) : queryError ? (
+          <div className="empty-state"><p>Clear invalid saved-view filters to load jobs.</p></div>
+        ) : loadError ? (
+          <div className="empty-state" role="alert">
+            <p>{loadError}</p>
+            <button type="button" className="btn btn-grey" onClick={() => loadRows(sort, filters)}>Retry jobs</button>
           </div>
         ) : rows.length === 0 ? (
           <div className="empty-state">
