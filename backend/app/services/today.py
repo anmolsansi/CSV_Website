@@ -22,6 +22,7 @@ from ..today_schemas import (
 )
 from .lifecycle import apply_job_track_changes, local_day_utc_bounds
 from .reminders import sync_track_reminder
+from .country_filters import normalize_saved_country_filters
 from .row_queries import RowQuery, build_row_query, order_row_query
 
 TERMINAL_FOLLOWUP_STATUSES = frozenset({"rejected", "offer", "not_applying"})
@@ -746,16 +747,14 @@ def _row_query_from_saved_view(view: SavedView) -> RowQuery:
             422,
             "Saved view filters are invalid.",
         )
-    allowed = {field.name for field in fields(RowQuery)}
-    unknown = set(filters) - allowed
-    if unknown:
-        raise TodayServiceError(
-            "invalid_view_filters",
-            422,
-            "Saved view filters are invalid.",
-        )
     try:
-        return RowQuery(**filters)
+        filters = normalize_saved_country_filters(filters)
+        allowed = {field.name for field in fields(RowQuery)}
+        if set(filters) - allowed:
+            raise ValueError("Unsupported saved-view filters")
+        params = RowQuery(**filters)
+        params.country_selection()
+        return params
     except (TypeError, ValueError) as exc:
         raise TodayServiceError(
             "invalid_view_filters",
