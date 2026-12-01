@@ -8,9 +8,12 @@ import DataTable from '../components/DataTable'
 import RowDrawer from '../components/RowDrawer'
 import BackupRestore from '../components/BackupRestore'
 import RetentionSettings from '../components/RetentionSettings'
+import CountryFilter from '../components/CountryFilter'
+import { EMPTY_COUNTRY_FILTER } from '../api/countryFilterState'
+import { COUNTRY_FILTER_VERSION } from '../api/countryFilterCapability'
 
 const DEFAULT_SORT = { sortBy: 'created_at', sortDir: 'desc' }
-const DEFAULT_FILTERS = { groupBy: '', atsGroup: '', locationGroup: '', locationCountry: '', locationCity: '', searchBucket: '', decision: '', sponsorshipStatus: '', q: '', openedOnly: false, unopenedOnly: false, hasError: false, jdMissing: false, uniqueCompany: false, confirmedUsa: false }
+const DEFAULT_FILTERS = { groupBy: '', atsGroup: '', locationGroup: '', ...EMPTY_COUNTRY_FILTER, locationCity: '', searchBucket: '', decision: '', sponsorshipStatus: '', q: '', openedOnly: false, unopenedOnly: false, hasError: false, jdMissing: false, uniqueCompany: false, confirmedUsa: false }
 const EMPTY_STATS = { totalUrls: 0, greenUrls: 0, greenToday: 0 }
 const DEFAULT_PAGINATION = { page: 1, pageSize: 50, totalCount: 0, hasNext: false }
 const DENSITY_OPTIONS = ['comfortable', 'compact', 'dense']
@@ -233,6 +236,7 @@ export default function Dashboard() {
   const [sort, setSort] = useState(initialNavigation.sort)
   const [filters, setFilters] = useState(initialFilters)
   const [filterOptions, setFilterOptions] = useState(EMPTY_FILTER_OPTIONS)
+  const [countryFilterSupported, setCountryFilterSupported] = useState(false)
   const [groupCounts, setGroupCounts] = useState({})
   const [selectedRowIds, setSelectedRowIds] = useState(new Set())
   const [columnsCollapsed, setColumnsCollapsed] = useState(true)
@@ -290,6 +294,7 @@ export default function Dashboard() {
       setGroupCounts(d.group_counts || {})
       setStats(normalizeStats(d.stats))
       setFilterOptions(normalizeFilterOptions(d.filter_options))
+      setCountryFilterSupported(d.country_filter_version === COUNTRY_FILTER_VERSION)
       setColumnOrder((prev) => mergeColumnOrder(prev, d.columns))
       setSelectedRowIds(new Set())
       setPagination({ page: d.page || nextPage, pageSize: d.page_size || nextPageSize, totalCount: d.total_count || d.rows.length, hasNext: d.has_next || false })
@@ -316,6 +321,7 @@ export default function Dashboard() {
       setGroupCounts(rowData.group_counts || {})
       setStats(normalizeStats(rowData.stats))
       setFilterOptions(normalizeFilterOptions(rowData.filter_options))
+      setCountryFilterSupported(rowData.country_filter_version === COUNTRY_FILTER_VERSION)
       setHidden(savedHidden)
       setColumnOrder(nextOrder)
       setSelectedRowIds(new Set())
@@ -372,6 +378,12 @@ export default function Dashboard() {
     const nextFilters = { ...filters, [key]: value }
     if (key === 'openedOnly' && value) nextFilters.unopenedOnly = false
     if (key === 'unopenedOnly' && value) nextFilters.openedOnly = false
+    setFilters(nextFilters)
+    await loadRows(sort, nextFilters, 1)
+  }
+
+  const updateCountryFilter = async (patch) => {
+    const nextFilters = { ...filters, ...patch }
     setFilters(nextFilters)
     await loadRows(sort, nextFilters, 1)
   }
@@ -631,7 +643,7 @@ export default function Dashboard() {
   const handleClick = (row) => openBatch([row])
 
   const handleKeyDown = useCallback((e) => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
+    if (e.target.closest?.('.country-filter-control') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
       return
     }
     switch (e.key.toLowerCase()) {
@@ -842,19 +854,14 @@ export default function Dashboard() {
             </select>
           </div>
 
-          <div>
-            <label htmlFor="country-filter">Country</label>
-            <select
-              id="country-filter"
-              value={filters.locationCountry}
-              onChange={(e) => updateFilter('locationCountry', e.target.value)}
-            >
-              <option value="">All countries</option>
-              {filterOptions.locationCountries?.map((country) => (
-                <option key={country} value={country}>{country}</option>
-              ))}
-            </select>
-          </div>
+          <CountryFilter
+            filters={filters}
+            options={filterOptions.locationCountries}
+            supported={countryFilterSupported}
+            loading={loading}
+            disabled={openingBatch || Boolean(queryError)}
+            onChange={updateCountryFilter}
+          />
 
           <div>
             <label htmlFor="city-filter">City</label>
@@ -1070,8 +1077,8 @@ export default function Dashboard() {
           </div>
         ) : rows.length === 0 ? (
           <div className="empty-state">
-            <h3>No job links yet</h3>
-            <p>Upload a CSV file with job URLs to get started.</p>
+            <h3>{filters.locationCountry || filters.locationCountries ? 'No jobs match the country filter' : 'No job links yet'}</h3>
+            <p>{filters.locationCountry || filters.locationCountries ? 'Change or clear the country filter to see other jobs.' : 'Upload a CSV file with job URLs to get started.'}</p>
           </div>
         ) : (
           <DataTable
