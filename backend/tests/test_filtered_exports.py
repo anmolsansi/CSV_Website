@@ -383,3 +383,51 @@ def test_application_selected_scope_rejects_foreign_track(client, engine):
     )
     assert response.status_code == 404
     assert "attachment" not in response.headers.get("content-disposition", "")
+
+
+def test_country_filters_preserve_account_scope_grouping_and_export_composition(client, engine):
+    email = "country-composition@jobgrid.test"
+    _login(client, email)
+    db = _session(engine)
+    try:
+        owner = db.query(User).filter_by(email=email).one()
+        other = User(email="country-composition-other@jobgrid.test")
+        db.add(other)
+        db.flush()
+        _row(db, owner, "country-india", title="A", location_country="India", company_guess="Acme", is_usa_role="yes", ats_group="greenhouse")
+        _row(db, owner, "country-canada", title="B", location_country="Canada", company_guess="Acme", is_usa_role="yes", ats_group="greenhouse")
+        _row(db, owner, "country-canada-duplicate", title="C", location_country="Canada", company_guess="Acme", is_usa_role="yes", ats_group="greenhouse")
+        unknown = _row(db, owner, "country-unknown", title="D", location_country=None, company_guess="Other", is_usa_role="yes", ats_group="greenhouse")
+        _row(db, owner, "country-confirmed-false", title="E", location_country="Canada", company_guess="NoUSA", is_usa_role="no", ats_group="greenhouse")
+        _row(db, owner, "country-other-ats", title="F", location_country="Canada", company_guess="OtherATS", is_usa_role="yes", ats_group="lever")
+        _row(db, owner, "country-archived", title="G", location_country="Canada", archived=True, company_guess="Archived", is_usa_role="yes", ats_group="greenhouse")
+        foreign = _row(db, other, "country-foreign", title="H", location_country="Private country", is_usa_role="yes", ats_group="greenhouse")
+        foreign_id = foreign.id
+        db.commit()
+    finally:
+        db.close()
+    params = {"location_country_mode": "exclude", "location_countries": "India", "unique_company": True,
+              "confirmed_usa": True, "ats_group": "greenhouse", "sort_by": "title", "sort_dir": "asc"}
+    listed = client.get("/rows", params={**params, "group_by": "location_country", "page_size": 100})
+    assert listed.status_code == 200, listed.text
+    payload = listed.json()
+    assert payload["total_count"] == 2
+    assert payload["group_counts"] == {"": 1, "canada": 1}
+    assert "Private country" not in payload["filter_options"]["location_countries"]
+    assert {row["data"]["title"] for row in payload["rows"]} == {"B", "D"}
+    exported = client.get("/crm/export/dashboard", params={**params, "scope": "filtered", "format": "json"})
+    assert exported.status_code == 200, exported.text
+    assert [row["title"] for row in exported.json()] == ["B", "D"]
+    denied = client.get("/crm/export/dashboard", params={**params, "scope": "selected", "format": "json", "row_ids": str(foreign_id)})
+    assert denied.status_code == 404
+    for invalid in ["India;;Canada", "a" * 129, ";".join(["India"] * 251), "x" * 4097]:
+        for endpoint in ("/rows", "/crm/export/dashboard"):
+            response = client.get(endpoint, params={"location_country_mode": "exclude", "location_countries": invalid})
+            assert response.status_code == 422, response.text
+    # Values resembling SQL patterns remain data, never SQL operators.
+    literal = client.get("/rows", params={"location_country_mode": "include", "location_countries": "%_' OR 1=1"})
+    assert literal.status_code == 200
+    assert literal.json()["total_count"] == 0
+    archived = client.get("/crm/export/dashboard", params={**params, "archive_scope": "archived", "scope": "filtered", "format": "json"})
+    assert archived.status_code == 200
+    assert [row["title"] for row in archived.json()] == ["G"]

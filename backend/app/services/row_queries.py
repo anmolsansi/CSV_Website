@@ -6,6 +6,7 @@ from sqlalchemy import asc, case, desc, func, literal, or_, select
 from sqlalchemy.orm import Query, Session
 
 from ..models import CSV_COLUMNS, CsvRow, JobTrack
+from .country_filters import CountryFilter, country_predicate, resolve_country_filter
 from .numeric_values import numeric_text_expression
 
 
@@ -36,6 +37,11 @@ class RowQuery:
     unique_company: bool = False
     confirmed_usa: bool = False
     group_by: Literal["company_guess", "ats_group", "is_usa_role", "rejection_reasons", "location_country", "location_city"] | None = None
+    location_country_mode: str | None = None
+    location_countries: str | None = None
+
+    def country_selection(self) -> CountryFilter:
+        return resolve_country_filter(self.location_country, self.location_country_mode, self.location_countries)
 
 
 @dataclass(frozen=True)
@@ -116,12 +122,14 @@ def build_row_query(db: Session, user_id: int, params: RowQuery) -> Query:
     # Country and city may contain semicolon-delimited alternatives. Filter by
     # whole tokens so "United States" also matches "Canada; United States",
     # without confusing "York" with "New York".
-    for value, column in (
-        (params.location_country, CsvRow.location_country),
-        (params.location_city, CsvRow.location_city),
-    ):
-        if value:
-            query = query.filter(location_token_match(column, value))
+    country = country_predicate(
+        params.country_selection(),
+        lambda value: location_token_match(CsvRow.location_country, value),
+    )
+    if country is not None:
+        query = query.filter(country)
+    if params.location_city:
+        query = query.filter(location_token_match(CsvRow.location_city, params.location_city))
 
     equality_filters = (
         (params.ats_group, CsvRow.ats_group),

@@ -1377,3 +1377,48 @@ def test_five_action_workflow_no_lost_changes(auth_client, db_session):
         user_id=user.id,
         action_key=first_item["action_key"],
     ).count() == 1
+
+
+def test_from_view_country_exclusion_and_invalid_saved_filters(auth_client, db_session):
+    _reset(auth_client)
+    user = _test_user(db_session)
+    rows = []
+    for title, country in [("A", "India"), ("B", "India; Canada"), ("C", "Canada"), ("D", None)]:
+        row = CsvRow(
+            user_id=user.id,
+            upload_batch_id="country-view-test",
+            url=f"https://example.test/{uuid4()}",
+            title=title,
+            location_country=country,
+        )
+        db_session.add(row)
+        rows.append(row)
+    db_session.commit()
+    response = auth_client.post("/crm/views", json={
+        "name": "Exclude India", "view_type": "job_links",
+        "filters": {"locationCountryMode": "exclude", "locationCountries": "India", "sort_by": "title", "sort_dir": "asc"},
+    })
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert view["filters"]["location_country_mode"] == "exclude"
+    assert view["filters"]["location_countries"] == "India"
+    duplicate = auth_client.post(f"/crm/views/duplicate/{view['id']}")
+    assert duplicate.status_code == 200
+    assert duplicate.json()["filters"] == view["filters"]
+    result = auth_client.post("/crm/today/from-view", json={"view_id": view["id"], "limit": 10, "request_id": str(uuid4())})
+    assert result.status_code == 200, result.text
+    assert [item["row_id"] for item in result.json()["items"]] == [rows[2].id, rows[3].id]
+    bad = auth_client.post("/crm/views", json={
+        "name": "Exclude India", "view_type": "job_links",
+        "filters": {"location_country_mode": "bad", "location_countries": "India"},
+    })
+    assert bad.status_code == 422
+    assert db_session.query(SavedView).filter_by(id=view["id"]).one().filters["location_country_mode"] == "exclude"
+    invalid = SavedView(user_id=user.id, name="Malformed restored view", view_type="job_links",
+                        filters={"location_country_mode": "exclude", "location_countries": ["India"]})
+    db_session.add(invalid)
+    db_session.commit()
+    before = db_session.query(WorkItem).filter_by(user_id=user.id).count()
+    rejected = auth_client.post("/crm/today/from-view", json={"view_id": invalid.id, "limit": 10, "request_id": str(uuid4())})
+    assert rejected.status_code == 422
+    assert db_session.query(WorkItem).filter_by(user_id=user.id).count() == before

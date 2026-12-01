@@ -66,3 +66,23 @@ Dashboard Country and City dropdowns are independent, composable filters. Values
 Use Group by → Country or City to group by the **full original field**. A job with multiple countries appears once under its combined label (for example, `Canada; United States`), and group totals reflect unique jobs rather than counting that job twice. Blank locations group as Unknown. Group counts, pagination, top-five actions, saved-view URLs, and filtered CSV/JSON exports share the same country/city filters.
 
 Wire parameters: `location_country`, `location_city`, and `group_by=location_country|location_city`. Grouping is a dashboard display choice, not an exported CSV grouping operation.
+
+## Multiple-country inclusion and exclusion (issue #219)
+
+Use **Country mode** to choose All countries, Include countries, or Exclude countries. Search the account's available countries, choose one at a time, and remove any selected-country chip. Switching between Include and Exclude keeps the selections; All countries and Clear country filter remove them. An empty selection is unrestricted. A filter change resets pagination to page one.
+
+Inclusion matches any selected whole country token; exclusion removes a job if any stored token is selected. For example, excluding India removes both India and India; Germany, but retains Canada and rows with no country. A combined country field still produces one job row and one grouping key. City and other filters remain independent and compose with AND semantics. There is no country alias inference, new table, or migration.
+
+Examples (URL encode the semicolon and spaces):
+
+- Legacy: `GET /rows?location_country=India`
+- Include: `GET /rows?location_country_mode=include&location_countries=India%3BCanada`
+- Exclude: `GET /rows?location_country_mode=exclude&location_countries=India%3BUnited%20States`
+- Filtered export: pass the same parameters to `GET /crm/export/dashboard?scope=filtered&format=csv` (or json).
+- Saved view JSON for Job Links: `{"location_country_mode":"exclude","location_countries":"India;United States"}`.
+
+New lists accept up to 250 tokens, 128 characters per trimmed token, and 4096 decoded characters. Invalid modes, repeated new query keys, malformed lists and conflicting legacy/new fields return 422 rather than falling back to all jobs. Saved-view creation and Today use shared validation. Backup/restore retains the saved filter dictionary. All and selected exports retain their explicit semantics.
+
+The server provides a country-filter capability marker for rows and filtered exports. The client rejects missing or incompatible markers for new queries, clears stale rows after failed requests, and prevents stale top-five and export actions. Deploy the compatible backend before the frontend; roll back the frontend first, and preserve or reject new saved-view filters safely. See [COUNTRY_FILTER_CONTRACT.md](COUNTRY_FILTER_CONTRACT.md).
+
+Regression coverage: backend/tests/test_country_filter_contract.py, test_country_filter_predicate.py, test_country_filter_request.py, test_country_city_filters.py, test_query_contracts.py, test_filtered_exports.py, test_today_api.py and test_backup_restore.py; frontend/unit country-filter tests and frontend/tests/filter-export-parity.spec.ts.

@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { serializeApplicationQuery, serializeDashboardQuery } from './queryParams'
+import { verifyCountryRows, verifyCountryExport } from './countryFilterCapability'
 import { classifyRequestFailure } from './authAvailability'
 import { API_AVAILABILITY_EVENT, logApiFailure } from './diagnostics'
 
@@ -134,13 +135,13 @@ export const api = {
     fd.append('file', file)
     return client.post('/upload', fd).then((r) => r.data)
   },
-  getRows: (params = {}) => client.get('/rows', {
-    params: {
-      ...serializeDashboardQuery(params, { includePagination: true, includeFalse: true }),
-      ...(params.archiveScope || params.archive_scope ? { archive_scope: params.archiveScope || params.archive_scope } : {}),
-      ...todayWindowParams(),
-    },
-  }).then((r) => r.data),
+  getRows: async (params = {}) => {
+    const wire = serializeDashboardQuery(params, { includePagination: true, includeFalse: true })
+    const response = await client.get('/rows', {
+      params: { ...wire, ...todayWindowParams() },
+    })
+    return verifyCountryRows(wire, response.data)
+  },
   recordClick: (rowId) => client.post(`/rows/${rowId}/click`).then((r) => r.data),
   openRow: (rowId) => client.post(`/rows/${rowId}/click`).then((r) => r.data),
   deleteRows: (rowIds, mode = 'delete', options = {}) => client.delete('/rows', {
@@ -280,15 +281,17 @@ export const api = {
     return client.get(`/crm/audit?${qs.toString()}`).then((r) => r.data)
   },
 
-  exportDashboard: (params = {}) => {
+  exportDashboard: async (params = {}) => {
     const { format = 'csv', scope = 'all', rowIds = [], columns, ...query } = params
+    const wire = serializeDashboardQuery(query, { includePagination: false, includeFalse: true })
     const qs = new URLSearchParams()
     qs.set('format', format)
     qs.set('scope', scope)
-    Object.entries(serializeDashboardQuery(query, { includePagination: false, includeFalse: true })).forEach(([key, value]) => qs.set(key, String(value)))
+    Object.entries(wire).forEach(([key, value]) => qs.set(key, String(value)))
     if (rowIds.length) qs.set('row_ids', rowIds.join(','))
     if (columns) qs.set('columns', columns)
-    return client.get(`/crm/export/dashboard?${qs.toString()}`, { responseType: 'blob' })
+    const response = await client.get(`/crm/export/dashboard?${qs.toString()}`, { responseType: 'blob' })
+    return verifyCountryExport(wire, scope, response)
   },
   exportApplications: (params = {}) => {
     const { format = 'csv', scope = 'all', rowIds = [], ...query } = params

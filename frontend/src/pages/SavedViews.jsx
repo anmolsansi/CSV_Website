@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { savedViewSearch } from '../api/queryParams'
+import { savedViewSearch, serializeDashboardQuery } from '../api/queryParams'
 
 export default function SavedViews() {
   const [views, setViews] = useState([])
@@ -30,15 +30,25 @@ export default function SavedViews() {
     let filters
     try { filters = JSON.parse(filterJson) }
     catch { setError('Invalid JSON in filters'); return }
-    if (editingId) {
+    if (!filters || typeof filters !== 'object' || Array.isArray(filters)) {
+      setError('Filters must be a JSON object')
+      return
+    }
+    try {
+      if (viewType === 'job_links' && ['location_country_mode', 'location_countries', 'locationCountryMode', 'locationCountries'].some(key => Object.prototype.hasOwnProperty.call(filters, key))) {
+        filters = serializeDashboardQuery(filters, { includePagination: false, includeFalse: true })
+        // Verify that the backend can apply the filter before persisting a new view.
+        await api.getRows({ ...filters, page: 1, pageSize: 1 })
+      }
       await api.saveView({ name: name.trim(), view_type: viewType, filters })
       setEditingId(null)
-    } else {
-      await api.saveView({ name: name.trim(), view_type: viewType, filters })
+      setName('')
+      setFilterJson('{}')
+      refresh()
+    } catch (err) {
+      const detail = err?.response?.data?.detail
+      setError(typeof detail === 'string' ? detail : err?.message || 'Could not save this view. Please retry.')
     }
-    setName('')
-    setFilterJson('{}')
-    refresh()
   }
 
   const deleteView = async (id) => {
@@ -71,8 +81,14 @@ export default function SavedViews() {
   }
 
   const duplicateView = async (id) => {
-    await api.duplicateView(id)
-    refresh()
+    setError('')
+    try {
+      await api.duplicateView(id)
+      refresh()
+    } catch (err) {
+      const detail = err?.response?.data?.detail
+      setError(typeof detail === 'string' ? detail : 'Could not duplicate this saved view.')
+    }
   }
 
   const togglePin = async (id) => {
@@ -86,6 +102,7 @@ export default function SavedViews() {
       setError('Add to Today is available for Job Links saved views only.')
       return
     }
+    setTodayPreview(null)
     setTodayBusy(true)
     try {
       const result = await api.getRows({ ...(view.filters || {}), page: 1, pageSize: 1 })
@@ -164,7 +181,9 @@ export default function SavedViews() {
             <option value="applications">Applications</option>
             <option value="pipeline">Pipeline</option>
           </select></div>
-          <div><label>Filters (JSON)</label><textarea className="filter-json-input" value={filterJson} onChange={(e) => setFilterJson(e.target.value)} rows={3} /></div>
+          <div><label htmlFor="saved-view-filters">Filters (JSON)</label><textarea id="saved-view-filters" className="filter-json-input" value={filterJson} onChange={(e) => setFilterJson(e.target.value)} rows={3} />
+            {viewType === 'job_links' && <small>Country example: {'{"location_country_mode":"exclude","location_countries":"India;United States"}'}. Use include or exclude with a semicolon-separated list.</small>}
+          </div>
           <div>
             <button className="btn btn-green" onClick={saveView}>{editingId ? 'Update view' : 'Save view'}</button>
             {editingId && <button className="btn btn-grey" style={{ marginLeft: 8 }} onClick={() => { setEditingId(null); setName(''); setFilterJson('{}') }}>Cancel</button>}

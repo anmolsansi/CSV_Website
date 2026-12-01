@@ -7,7 +7,7 @@ from time import perf_counter
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import desc, func, or_
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +22,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 from ..schemas import ApplyPilotResultIn, BulkFromRowsIn, BulkUpdateIn, JobTrackUpdateIn, SavedViewIn, SessionIn, SessionUpdateIn
 from ..services.capture import transfer_capture_notes
+from ..services.country_filters import normalize_saved_country_filters
 from ..services.job_identity import (
     APPLICATION_MATCH_LIMIT,
     APPLICATION_MATCH_SCAN_LIMIT,
@@ -71,6 +72,8 @@ from ..services.validation import (
     validate_status,
     validate_text_limits,
 )
+
+from .country_filters import COUNTRY_FILTER_HEADER, COUNTRY_FILTER_VERSION, validate_country_filter_request
 
 router = APIRouter(prefix="/crm", tags=["crm"])
 logger = logging.getLogger(__name__)
@@ -1269,15 +1272,25 @@ def list_views(view_type: str | None = Query(None), db: Session = Depends(get_db
     return [{"id": v.id, "name": v.name, "view_type": v.view_type, "filters": v.filters, "is_pinned": v.is_pinned, "created_at": v.created_at} for v in views]
 
 
+def _validated_view_filters(view_type: str, filters: dict) -> dict:
+    if view_type != "job_links":
+        return filters
+    try:
+        return normalize_saved_country_filters(filters)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post("/views")
 def create_view(payload: SavedViewIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    filters = _validated_view_filters(payload.view_type, payload.filters)
     existing = db.query(SavedView).filter_by(user_id=user.id, name=payload.name, view_type=payload.view_type).first()
     if existing:
-        existing.filters = payload.filters
+        existing.filters = filters
         db.commit()
         db.refresh(existing)
         return {"id": existing.id, "name": existing.name, "view_type": existing.view_type, "filters": existing.filters, "is_pinned": existing.is_pinned, "created_at": existing.created_at}
-    view = SavedView(user_id=user.id, name=payload.name, view_type=payload.view_type, filters=payload.filters)
+    view = SavedView(user_id=user.id, name=payload.name, view_type=payload.view_type, filters=filters)
     db.add(view)
     db.commit()
     db.refresh(view)
@@ -1309,7 +1322,7 @@ def duplicate_view(view_id: int, db: Session = Depends(get_db), user: User = Dep
         raise HTTPException(404, "View not found")
     new_view = SavedView(
         user_id=user.id, name=f"{original.name} (copy)",
-        view_type=original.view_type, filters=original.filters,
+        view_type=original.view_type, filters=_validated_view_filters(original.view_type, original.filters),
     )
     db.add(new_view)
     db.commit()
@@ -2298,6 +2311,7 @@ def _ordered_application_export_rows(query, params):
 
 @router.get("/export/dashboard")
 def export_dashboard(
+    request: Request,
     format: Literal["csv", "json"] = Query("csv"),
     scope: Literal["all", "filtered", "selected"] | None = Query(None),
     sort_by: str = Query("created_at"),
@@ -2305,6 +2319,8 @@ def export_dashboard(
     ats_group: str | None = Query(None),
     location_group: str | None = Query(None),
     location_country: str | None = Query(None),
+    location_country_mode: str | None = Query(None),
+    location_countries: str | None = Query(None),
     location_city: str | None = Query(None),
     search_bucket: str | None = Query(None),
     decision: str | None = Query(None),
@@ -2321,11 +2337,15 @@ def export_dashboard(
     has_error: bool = Query(False),
     jd_missing: bool = Query(False),
     openable_only: bool = Query(False),
+    archive_scope: Literal["active", "archived", "all"] = Query("active"),
+    unique_company: bool = Query(False),
+    confirmed_usa: bool = Query(False),
     row_ids: str | None = Query(None),
     columns: str | None = Query(None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    validate_country_filter_request(request, location_country, location_country_mode, location_countries)
     export_cols = _dashboard_export_columns(columns)
     selected_ids = _parse_export_ids(row_ids, required=(scope == "selected"))
     if scope in ("all", "filtered") and selected_ids is not None:
@@ -2337,6 +2357,8 @@ def export_dashboard(
         ats_group=ats_group,
         location_group=location_group,
         location_country=location_country,
+        location_country_mode=location_country_mode,
+        location_countries=location_countries,
         location_city=location_city,
         search_bucket=search_bucket,
         decision=decision,
@@ -2353,6 +2375,9 @@ def export_dashboard(
         has_error=has_error,
         jd_missing=jd_missing,
         openable_only=openable_only,
+        archive_scope=archive_scope,
+        unique_company=unique_company,
+        confirmed_usa=confirmed_usa,
     )
     try:
         resolve_row_sort_column(sort_by)
@@ -2401,6 +2426,9 @@ def export_dashboard(
         "ats_group": ats_group,
         "location_group": location_group,
         "location_country": location_country,
+        "location_countries": location_countries,
+        "unique_company": unique_company,
+        "confirmed_usa": confirmed_usa,
         "location_city": location_city,
         "search_bucket": search_bucket,
         "decision": decision,
@@ -2432,14 +2460,17 @@ def export_dashboard(
     fieldnames = export_cols + ["clicked", "clicked_at"]
     ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
     if format == "json":
-        return _to_streaming_json_response(ordered_rows, serializer, f"dashboard_export_{ts}.json")
-    return _to_streaming_csv_response(
-        ordered_rows,
-        serializer,
-        fieldnames,
-        f"dashboard_export_{ts}.csv",
-        row_count,
-    )
+        response = _to_streaming_json_response(ordered_rows, serializer, f"dashboard_export_{ts}.json")
+    else:
+        response = _to_streaming_csv_response(
+            ordered_rows,
+            serializer,
+            fieldnames,
+            f"dashboard_export_{ts}.csv",
+            row_count,
+        )
+    response.headers[COUNTRY_FILTER_HEADER] = str(COUNTRY_FILTER_VERSION)
+    return response
 
 
 @router.get("/export/applications")
