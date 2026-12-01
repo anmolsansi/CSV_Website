@@ -673,3 +673,24 @@ def test_restored_timeline_semantic_equivalence(db_session):
     original_event_ids = {event.id for event in restored_status_events}
     assert correction_event.payload["correction_of"] in original_event_ids
     assert correction_event.payload["correction_of"] != source_interview_event_id
+
+
+def test_country_filter_saved_view_survives_portable_backup(auth_client, db_session):
+    source_email = "country-view-backup-source@jobgrid.test"
+    _login(auth_client, source_email)
+    filters = {"location_country_mode": "exclude", "location_countries": "India;Canada", "sort_by": "title"}
+    saved = auth_client.post("/crm/views", json={"name": "Exclude two countries", "view_type": "job_links", "filters": filters})
+    assert saved.status_code == 200, saved.text
+    response = auth_client.get("/crm/backup/export?version=2")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    validate_backup_v2(payload)
+    assert payload["sections"]["saved_views"][0]["filters"] == filters
+    destination_email = "country-view-backup-destination@jobgrid.test"
+    _login(auth_client, destination_email)
+    restored = _import(auth_client, payload)
+    assert restored.status_code == 200, restored.text
+    destination = _user(db_session, destination_email)
+    view = db_session.query(SavedView).filter_by(user_id=destination.id, name="Exclude two countries").one()
+    assert view.filters == filters
+    assert view.view_type == "job_links"
