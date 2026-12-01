@@ -24,3 +24,18 @@ def test_inclusion_combines_selected_matches_with_or(countries_table):
 
 def test_empty_inclusion_adds_no_predicate():
     assert country_predicate(CountryFilter(), lambda country: pytest.fail("Unexpected match")) is None
+
+
+def test_exclusion_rejects_any_selected_match(countries_table):
+    conn, rows = countries_table
+    predicate = country_predicate(CountryFilter("exclude", ("India", "Canada")), lambda country: func.coalesce(rows.c.country, "") == country)
+    assert conn.execute(select(rows.c.id).where(predicate).order_by(rows.c.id)).scalars().all() == [3, 4]
+
+
+def test_empty_exclusion_adds_no_predicate():
+    assert country_predicate(CountryFilter("exclude"), lambda country: pytest.fail("Unexpected match")) is None
+
+
+def test_invalid_predicate_mode_fails_closed():
+    with pytest.raises(ValueError):
+        country_predicate(CountryFilter("invalid"), lambda country: pytest.fail("Unexpected match"))

@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Callable, Literal
 
-from sqlalchemy import or_
+from sqlalchemy import not_, or_
 from sqlalchemy.sql.elements import ColumnElement
 
 
@@ -77,9 +77,10 @@ def country_predicate(
     selection: CountryFilter,
     match_country: Callable[[str], ColumnElement[bool]],
 ) -> ColumnElement[bool] | None:
-    """Compose existing whole-token match expressions for country inclusion."""
-    if selection.mode != "include":
+    """Compose existing NULL-safe whole-token match expressions."""
+    if selection.mode not in ("include", "exclude"):
         raise ValueError("Unsupported country predicate mode")
     if not selection.countries:
         return None
-    return or_(*(match_country(country) for country in selection.countries))
+    matches = or_(*(match_country(country) for country in selection.countries))
+    return not_(matches) if selection.mode == "exclude" else matches
