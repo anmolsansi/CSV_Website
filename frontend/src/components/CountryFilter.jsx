@@ -22,7 +22,7 @@ export default function CountryFilter({ filters, options = [], supported, loadin
   if (!supported) {
     const hasNew = Boolean(filters.locationCountryMode || filters.locationCountries)
     return (
-      <div className="country-filter-control">
+      <div key="legacy-country-filter" className="country-filter-control">
         <label htmlFor="country-filter">Country</label>
         <select id="country-filter" value={filters.locationCountry || ''} disabled={disabled || loading || hasNew}
           onChange={event => onChange({ ...EMPTY_COUNTRY_FILTER, locationCountry: event.target.value })}>
@@ -38,7 +38,7 @@ export default function CountryFilter({ filters, options = [], supported, loadin
   }
 
   return (
-    <div className="country-filter-control">
+    <div key="multi-country-filter" className="country-filter-control">
       <label htmlFor="country-filter-mode">Country mode</label>
       <select id="country-filter-mode" value={mode} disabled={disabled}
         onChange={event => change(event.target.value, countries)}>

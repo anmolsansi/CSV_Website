@@ -355,9 +355,13 @@ test.describe('Dashboard', () => {
     })
     expect(upload.ok()).toBeTruthy()
     await page.reload()
-    await expect(page.locator('#country-filter')).toBeVisible()
+    // Wait for capability discovery to finish before interacting with the new
+    // country select (the initial legacy fallback uses the same public ID).
+    await expect(page.getByLabel('Country mode')).toHaveValue('all')
+    await expect(page.locator('#country-filter option[value="United States"]')).toHaveCount(1)
     await expect(page.locator('#city-filter')).toBeVisible()
     await page.locator('#country-filter').selectOption('United States')
+    await expect(page.getByRole('button', { name: 'Remove United States' })).toBeVisible()
     await page.locator('#city-filter').selectOption('New York City')
     await page.getByLabel('Group by').selectOption('location_city')
     await expect(page.locator('tbody .job-group-header').first()).toBeVisible()
