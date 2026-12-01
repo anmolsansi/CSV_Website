@@ -270,3 +270,102 @@ test.describe('JG-007 browser/export query parity', () => {
     await expect(page.getByRole('columnheader', { name: 'App Status' })).toBeVisible();
   });
 });
+
+test.describe('Issue #219 country filter parity', () => {
+  test.beforeAll(async ({ request }) => { await resetAndLogin(request) })
+
+  test('country exclusion, mode switching, search, export and top-five share the row contract', async ({ page }) => {
+    const upload = await page.request.post(`${API_URL}/upload`, {
+      multipart: { file: { name: 'country-filter-e2e.csv', mimeType: 'text/csv', buffer: Buffer.from(
+        'url,title,country,city\n' +
+        'https://country-e2e.example/in,CountryParity A,India,Delhi\n' +
+        'https://country-e2e.example/multi,CountryParity B,"Canada; India",Toronto\n' +
+        'https://country-e2e.example/ca,CountryParity C,Canada,Toronto\n' +
+        'https://country-e2e.example/de,CountryParity D,Germany,Berlin\n' +
+        'https://country-e2e.example/unknown,CountryParity E,,Toronto\n'
+      ) } },
+    })
+    expect(upload.ok()).toBeTruthy()
+    await page.goto('/?q=CountryParity&sort_by=title&sort_dir=asc')
+    await expect(page.getByLabel('Country mode')).toHaveValue('all')
+    const select = page.locator('#country-filter')
+    const mode = page.getByLabel('Country mode')
+    await mode.selectOption('exclude')
+    await page.getByLabel('Search countries').fill('ind')
+    await expect(select.locator('option[value="India"]')).toHaveCount(1)
+    await expect(select.locator('option[value="Germany"]')).toHaveCount(0)
+    await select.selectOption('India')
+    await expect(page.getByRole('button', {name: 'Remove India'})).toBeVisible()
+    const response = page.waitForResponse(resp => {
+      const url = new URL(resp.url())
+      return url.pathname.endsWith('/rows') && url.searchParams.get('location_countries') === 'India;Germany' && resp.ok()
+    })
+    await select.selectOption('Germany')
+    const result = await (await response).json()
+    expect(result.total_count).toBe(2)
+    expect(result.rows.map((row: any) => row.data.title)).toEqual(['CountryParity C', 'CountryParity E'])
+    await expect(page.getByRole('status').filter({hasText: 'Excluding 2 countries'})).toBeVisible()
+    await expect(page.locator('.export-bar button', {hasText: 'Download'})).toBeEnabled()
+    await page.locator('.export-bar select').nth(1).selectOption('filtered')
+    const exportResponse = page.waitForResponse(resp => resp.url().includes('/crm/export/dashboard?') && resp.ok())
+    await page.locator('.export-bar button', {hasText: 'Download'}).click()
+    const exported = await exportResponse
+    const exportParams = new URL(exported.url()).searchParams
+    expect(exportParams.get('location_country_mode')).toBe('exclude')
+    expect(exportParams.get('location_countries')).toBe('India;Germany')
+    expect(await exported.text()).not.toContain('CountryParity A')
+    expect(await exported.text()).toContain('CountryParity C')
+    const topFive = page.waitForResponse(resp => {
+      const url = new URL(resp.url())
+      return url.pathname.endsWith('/rows') && url.searchParams.get('openable_only') === 'true' && url.searchParams.get('page_size') === '5' && resp.ok()
+    })
+    await page.getByRole('button', {name: 'Open top 5 unopened'}).click()
+    const candidates = await (await topFive).json()
+    expect(candidates.rows.map((row: any) => row.data.title)).toEqual(['CountryParity C', 'CountryParity E'])
+    await expect(mode).toBeEnabled()
+    const included = page.waitForResponse(resp => {
+      const url = new URL(resp.url())
+      return url.pathname.endsWith('/rows') && url.searchParams.get('location_country_mode') === 'include' && url.searchParams.get('location_countries') === 'India;Germany' && resp.ok()
+    })
+    await mode.selectOption('include')
+    expect((await (await included).json()).total_count).toBe(3)
+    await page.getByRole('button', {name: 'Remove Germany'}).click()
+    await expect(page.getByRole('button', {name: 'Remove Germany'})).toHaveCount(0)
+    await page.getByRole('button', {name: 'Clear country filter'}).click()
+    await expect(mode).toHaveValue('all')
+    await expect(page.getByRole('button', {name: 'Remove India'})).toHaveCount(0)
+  })
+
+  test('invalid restored country query does not load or export unrestricted jobs', async ({ page }) => {
+    const requests: string[] = []
+    page.on('request', req => {
+      if (new URL(req.url()).pathname.endsWith('/rows')) requests.push(req.url())
+    })
+    await page.goto('/?location_country_mode=exclude&location_countries=India%3B%3BCanada')
+    await expect(page.getByRole('button', {name: 'Clear saved-view filters'})).toBeVisible()
+    await expect(page.locator('.export-bar button', {hasText: 'Download'})).toBeDisabled()
+    await expect(page.getByRole('button', {name: 'Open top 5 unopened'})).toBeDisabled()
+    expect(requests).toEqual([])
+    await page.getByRole('button', {name: 'Clear saved-view filters'}).click()
+    await expect(page.getByLabel('Country mode')).toHaveValue('all')
+  })
+
+  test('saved exclusion URL restores selections and backend capability failure is visible', async ({ page }) => {
+    await page.goto('/?location_country_mode=exclude&location_countries=India%3BGermany')
+    await expect(page.getByLabel('Country mode')).toHaveValue('exclude')
+    await expect(page.getByRole('button', {name: 'Remove India'})).toBeVisible()
+    await expect(page.getByRole('button', {name: 'Remove Germany'})).toBeVisible()
+    await page.reload()
+    await expect(page.getByLabel('Country mode')).toHaveValue('exclude')
+    await page.route('**/rows?**', async route => {
+      const response = await route.fetch()
+      const body = await response.json()
+      delete body.country_filter_version
+      await route.fulfill({response, json: body})
+    })
+    await page.reload()
+    await expect(page.getByText('Multi-country filtering is unavailable on this backend.')).toBeVisible()
+    await expect(page.locator('.export-bar button', {hasText: 'Download'})).toBeDisabled()
+    await expect(page.getByRole('button', {name: 'Open top 5 unopened'})).toBeDisabled()
+  })
+})
