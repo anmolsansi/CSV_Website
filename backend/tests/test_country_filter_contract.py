@@ -32,3 +32,18 @@ def test_parse_country_list_preserves_whole_tokens():
 def test_malformed_country_list(value):
     with pytest.raises(ValueError):
         parse_country_list(value)
+
+
+def test_deduplicate_country_tokens_in_first_seen_order():
+    assert parse_country_list("India; india ;United States;UNITEDSTATES;Canada") == ("India", "United States", "Canada")
+
+
+@pytest.mark.parametrize("value", [" " * 4097, "a" * 129, ";".join(["India"] * 251)])
+def test_country_list_bounds_before_deduplication(value):
+    with pytest.raises(ValueError):
+        parse_country_list(value)
+
+
+def test_country_list_accepts_boundaries():
+    assert parse_country_list("a" * 128) == ("a" * 128,)
+    assert parse_country_list(";".join(["India"] * 250)) == ("India",)

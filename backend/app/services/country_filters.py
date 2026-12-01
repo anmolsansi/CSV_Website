@@ -4,6 +4,9 @@ from typing import Literal
 
 
 CountryMode = Literal["include", "exclude"]
+MAX_COUNTRY_LIST_LENGTH = 4096
+MAX_COUNTRY_TOKENS = 250
+MAX_COUNTRY_TOKEN_LENGTH = 128
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,8 @@ def parse_country_list(value: str | None) -> tuple[str, ...]:
         return ()
     if not isinstance(value, str):
         raise ValueError("Invalid location_countries")
+    if len(value) > MAX_COUNTRY_LIST_LENGTH:
+        raise ValueError("location_countries exceeds 4096 characters")
     if any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value):
         raise ValueError("Invalid control character in location_countries")
     if not value.strip():
@@ -35,4 +40,13 @@ def parse_country_list(value: str | None) -> tuple[str, ...]:
     countries = tuple(token.strip() for token in value.split(";"))
     if any(not country for country in countries):
         raise ValueError("Empty country token in location_countries")
-    return countries
+    if len(countries) > MAX_COUNTRY_TOKENS:
+        raise ValueError("location_countries exceeds 250 tokens")
+    unique = {}
+    for country in countries:
+        if len(country) > MAX_COUNTRY_TOKEN_LENGTH:
+            raise ValueError("Country token exceeds 128 characters")
+        # Match the current location_token_match normalization.
+        key = country.casefold().replace(" ", "").replace("\t", "")
+        unique.setdefault(key, country)
+    return tuple(unique.values())
