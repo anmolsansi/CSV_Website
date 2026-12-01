@@ -39,3 +39,28 @@ def test_empty_exclusion_adds_no_predicate():
 def test_invalid_predicate_mode_fails_closed():
     with pytest.raises(ValueError):
         country_predicate(CountryFilter("invalid"), lambda country: pytest.fail("Unexpected match"))
+
+
+@pytest.mark.parametrize("mode, expected", [("include", [1, 2, 5]), ("exclude", [3, 4, 6, 7, 8, 9])])
+def test_country_predicate_matches_existing_location_tokens(countries_table, mode, expected):
+    from app.services.row_queries import location_token_match
+
+    conn, rows = countries_table
+    conn.execute(rows.insert(), [
+        {"id": 5, "country": " Germany ; INDIA "},
+        {"id": 6, "country": ""},
+        {"id": 7, "country": "  \t "},
+        {"id": 8, "country": "Unknown"},
+        {"id": 9, "country": "Indiana"},
+    ])
+    predicate = country_predicate(CountryFilter(mode, ("India", "Canada")), lambda country: location_token_match(rows.c.country, country))
+    assert conn.execute(select(rows.c.id).where(predicate).order_by(rows.c.id)).scalars().all() == expected
+
+
+def test_country_predicate_escapes_wildcards(countries_table):
+    from app.services.row_queries import location_token_match
+
+    conn, rows = countries_table
+    conn.execute(rows.insert(), [{"id": 5, "country": "C%_"}, {"id": 6, "country": "Caa"}])
+    predicate = country_predicate(CountryFilter("include", ("C%_",)), lambda country: location_token_match(rows.c.country, country))
+    assert conn.execute(select(rows.c.id).where(predicate)).scalars().all() == [5]
