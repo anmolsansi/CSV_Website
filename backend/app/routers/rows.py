@@ -4,7 +4,7 @@ from time import perf_counter
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict
@@ -30,6 +30,7 @@ from ..services.row_queries import (
 )
 from ..undo_schemas import UndoContractError
 from .crm import emit_event, calculate_priority_score, calculate_triage
+from .country_filters import COUNTRY_FILTER_VERSION, validate_country_filter_request
 
 router = APIRouter(tags=["rows"])
 logger = logging.getLogger(__name__)
@@ -208,12 +209,15 @@ def _legacy_delete_rows(db: Session, *, user_id: int, row_ids: list[int]) -> dic
 
 @router.get("/rows")
 def list_rows(
+    request: Request,
     sort_by: str = Query("created_at"),
     sort_dir: Literal["asc", "desc"] = Query("desc"),
     archive_scope: Literal["active", "archived", "all"] = Query("active"),
     ats_group: str | None = Query(None),
     location_group: str | None = Query(None),
     location_country: str | None = Query(None),
+    location_country_mode: str | None = Query(None),
+    location_countries: str | None = Query(None),
     location_city: str | None = Query(None),
     search_bucket: str | None = Query(None),
     decision: str | None = Query(None),
@@ -243,6 +247,7 @@ def list_rows(
     # Validate before building the query because unique-company ranking uses the
     # active sort expression internally.
     _safe_sort_column(sort_by)
+    validate_country_filter_request(request, location_country, location_country_mode, location_countries)
     query_params = RowQuery(
         sort_by=sort_by,
         sort_dir=sort_dir,
@@ -250,6 +255,8 @@ def list_rows(
         ats_group=ats_group,
         location_group=location_group,
         location_country=location_country,
+        location_country_mode=location_country_mode,
+        location_countries=location_countries,
         location_city=location_city,
         search_bucket=search_bucket,
         decision=decision,
@@ -310,6 +317,7 @@ def list_rows(
         "archive_scope": archive_scope,
         "group_by": group_by,
         "group_counts": group_counts,
+        "country_filter_version": COUNTRY_FILTER_VERSION,
         "filters": {
             "ats_group": ats_group or "",
             "unique_company": unique_company,

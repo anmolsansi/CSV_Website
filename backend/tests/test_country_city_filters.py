@@ -85,3 +85,31 @@ def test_country_city_filters_groups_and_export_share_one_contract(client):
     reader = csv.DictReader(io.StringIO(exported_csv.text))
     assert set(CSV_COLUMNS).issubset(set(reader.fieldnames))
     assert len(list(reader)) == 2
+
+
+def test_country_mode_rows_api_applies_before_pagination(client):
+    login = client.post("/auth/dev-login", json={"email": "country-mode-rows@jobgrid.test"})
+    assert login.status_code == 200
+    content = (
+        "url,title,country,city\n"
+        "https://country-mode.example/in,A,India,Delhi\n"
+        'https://country-mode.example/multi,B,"Canada; India",Toronto\n'
+        "https://country-mode.example/ca,C,Canada,Toronto\n"
+        "https://country-mode.example/de,D,Germany,Berlin\n"
+        "https://country-mode.example/unknown,E,,Toronto\n"
+    )
+    upload = client.post("/upload", files={"file": ("countries.csv", content.encode(), "text/csv")})
+    assert upload.status_code == 200, upload.text
+    params = {"location_country_mode": "exclude", "location_countries": "India;Germany", "sort_by": "title", "sort_dir": "asc", "page_size": 1}
+    first = client.get("/rows", params=params)
+    assert first.status_code == 200, first.text
+    assert first.json()["country_filter_version"] == 1
+    assert first.json()["total_count"] == 2
+    assert first.json()["rows"][0]["data"]["url"].endswith("/ca")
+    assert {"India", "Canada", "Germany"} <= set(first.json()["filter_options"]["location_countries"])
+    second = client.get("/rows", params={**params, "page": 2})
+    assert second.json()["rows"][0]["data"]["url"].endswith("/unknown")
+    included = client.get("/rows", params={"location_country_mode": "include", "location_countries": "India;Canada"})
+    assert included.json()["total_count"] == 3
+    assert client.get("/rows", params={"location_country": "India", "location_countries": "Canada"}).status_code == 422
+    assert client.get("/rows?location_country_mode=exclude&location_countries=India&location_countries=Canada").status_code == 422
