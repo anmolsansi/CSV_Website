@@ -113,3 +113,36 @@ def test_country_mode_rows_api_applies_before_pagination(client):
     assert included.json()["total_count"] == 3
     assert client.get("/rows", params={"location_country": "India", "location_countries": "Canada"}).status_code == 422
     assert client.get("/rows?location_country_mode=exclude&location_countries=India&location_countries=Canada").status_code == 422
+
+
+def test_country_mode_exports_match_rows_and_preserve_explicit_scopes(client):
+    assert client.post("/auth/dev-login", json={"email": "country-mode-export@jobgrid.test"}).status_code == 200
+    content = (
+        "url,title,country,city\n"
+        "https://country-export.example/in,A,India,Delhi\n"
+        'https://country-export.example/multi,B,"Canada; India",Toronto\n'
+        "https://country-export.example/ca,C,Canada,Toronto\n"
+        "https://country-export.example/de,D,Germany,Berlin\n"
+        "https://country-export.example/unknown,E,,Toronto\n"
+    )
+    upload = client.post("/upload", files={"file": ("countries.csv", content.encode(), "text/csv")})
+    assert upload.status_code == 200, upload.text
+    params = {"location_country_mode": "exclude", "location_countries": "India;Germany", "sort_by": "title", "sort_dir": "asc"}
+    listed = client.get("/rows", params=params).json()
+    expected = [row["data"]["url"] for row in listed["rows"]]
+    assert len(expected) == 2
+    for format in ("csv", "json"):
+        result = client.get("/crm/export/dashboard", params={**params, "format": format, "scope": "filtered"})
+        assert result.status_code == 200, result.text
+        assert result.headers["X-JobGrid-Country-Filter-Version"] == "1"
+        rows = result.json() if format == "json" else list(csv.DictReader(io.StringIO(result.text)))
+        assert [row["url"] for row in rows] == expected
+    legacy_scope = client.get("/crm/export/dashboard", params={**params, "format": "json"})
+    assert [row["url"] for row in legacy_scope.json()] == expected
+    all_rows = client.get("/rows").json()["rows"]
+    all_export = client.get("/crm/export/dashboard", params={**params, "format": "json", "scope": "all"})
+    assert len(all_export.json()) == 5
+    india = next(row for row in all_rows if row["data"]["url"].endswith("/in"))
+    selected = client.get("/crm/export/dashboard", params={**params, "format": "json", "scope": "selected", "row_ids": str(india["id"])})
+    assert [row["url"] for row in selected.json()] == [india["data"]["url"]]
+    assert client.get("/crm/export/dashboard", params={"location_country_mode": "bad", "location_countries": "India"}).status_code == 422

@@ -180,6 +180,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-JobGrid-Country-Filter-Version"],
 )
 app.add_middleware(MetricsMiddleware)
 
