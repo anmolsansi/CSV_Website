@@ -350,3 +350,14 @@ def test_country_selection_composes_with_owner_archive_city_and_unique_company(d
     assert set(_row_ids(db_session, owner.id, RowQuery(location_country_mode="include", location_countries="India; Germany"))) == {india.id, mixed.id, germany.id}
     assert set(_row_ids(db_session, owner.id, RowQuery(location_country="India"))) == {india.id, mixed.id}
     assert set(_row_ids(db_session, owner.id, RowQuery(location_country_mode="exclude", location_countries="India", location_city="Berlin", unique_company=True, sort_by="title", sort_dir="asc"))) == {germany.id, unknown.id}
+
+
+def test_country_filter_supports_maximum_bounded_selection(db_session):
+    owner = _user(db_session, "country-max-selection@jobgrid.test")
+    matching = _row(db_session, owner, "country-max-match", location_country="Country249; Canada")
+    other = _row(db_session, owner, "country-max-other", location_country="Germany")
+    missing = _row(db_session, owner, "country-max-missing", location_country=None)
+    for size in (1, 5, 10, 250):
+        values = ";".join(f"Country{i:03}" for i in range(250 - size, 250))
+        assert _row_ids(db_session, owner.id, RowQuery(location_country_mode="include", location_countries=values)) == [matching.id]
+        assert set(_row_ids(db_session, owner.id, RowQuery(location_country_mode="exclude", location_countries=values))) == {other.id, missing.id}
