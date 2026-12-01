@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.country_filters import CountryFilter, normalize_country_mode
+from app.services.country_filters import CountryFilter, normalize_country_mode, parse_country_list
 
 
 def test_default_country_filter_is_unrestricted():
@@ -17,3 +17,18 @@ def test_country_filter_mode(mode, expected):
 def test_invalid_country_filter_mode(mode):
     with pytest.raises(ValueError, match="Invalid location_country_mode"):
         normalize_country_mode(mode)
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_empty_country_list(value):
+    assert parse_country_list(value) == ()
+
+
+def test_parse_country_list_preserves_whole_tokens():
+    assert parse_country_list(" India ; United States ; Canada ") == ("India", "United States", "Canada")
+
+
+@pytest.mark.parametrize("value", ["India;;Canada", ";India", "India; ", "India\n", "India\x00", "India\x85", [], 123])
+def test_malformed_country_list(value):
+    with pytest.raises(ValueError):
+        parse_country_list(value)
