@@ -336,3 +336,17 @@ def test_unique_company_and_confirmed_usa_compose_with_ats_filter(db_session):
         ),
     )
     assert actual == [expected.id, other.id]
+
+
+def test_country_selection_composes_with_owner_archive_city_and_unique_company(db_session):
+    owner = _user(db_session, "country-query-owner@jobgrid.test")
+    other = _user(db_session, "country-query-other@jobgrid.test")
+    india = _row(db_session, owner, "country-in", location_country="India", location_city="Delhi", company_guess="Acme", title="A")
+    mixed = _row(db_session, owner, "country-mix", location_country="India; Germany", location_city="Berlin", company_guess="Acme", title="B")
+    germany = _row(db_session, owner, "country-de", location_country="Germany", location_city="Berlin", company_guess="Acme", title="C")
+    unknown = _row(db_session, owner, "country-unknown", location_country=None, location_city="Berlin", title="D")
+    _row(db_session, owner, "country-archived", location_country="Germany", archived=True)
+    _row(db_session, other, "country-other", location_country="Germany")
+    assert set(_row_ids(db_session, owner.id, RowQuery(location_country_mode="include", location_countries="India; Germany"))) == {india.id, mixed.id, germany.id}
+    assert set(_row_ids(db_session, owner.id, RowQuery(location_country="India"))) == {india.id, mixed.id}
+    assert set(_row_ids(db_session, owner.id, RowQuery(location_country_mode="exclude", location_countries="India", location_city="Berlin", unique_company=True, sort_by="title", sort_dir="asc"))) == {germany.id, unknown.id}
