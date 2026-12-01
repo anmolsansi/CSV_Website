@@ -261,6 +261,7 @@ export default function Dashboard() {
   const [openingBatch, setOpeningBatch] = useState(false)
   const settledQueryRef = useRef(null)
   const requestSequenceRef = useRef(0)
+  const latestRequestRef = useRef({ sort: initialNavigation.sort, filters: initialFilters, page: initialNavigation.page, pageSize: initialNavigation.pageSize })
   const [queryError, setQueryError] = useState(() => queryValidationMessage(initialNavigation))
   const navigationBlockedRef = useRef(Boolean(queryValidationMessage(initialNavigation)))
   const [loadError, setLoadError] = useState('')
@@ -285,9 +286,10 @@ export default function Dashboard() {
     })
   }
 
-  const loadRows = (nextSort = sort, nextFilters = filters, nextPage = pagination.page, nextPageSize = pagination.pageSize) => {
+  const loadRows = (nextSort = latestRequestRef.current.sort, nextFilters = latestRequestRef.current.filters, nextPage = latestRequestRef.current.page, nextPageSize = latestRequestRef.current.pageSize) => {
     if (navigationBlockedRef.current) return Promise.resolve()
     const requestId = ++requestSequenceRef.current
+    latestRequestRef.current = { sort: nextSort, filters: nextFilters, page: nextPage, pageSize: nextPageSize }
     const requestQuery = dashboardStateQuery(nextSort, nextFilters, nextPage, nextPageSize)
     settledQueryRef.current = null
     setSelectedRowIds(new Set())
@@ -449,7 +451,7 @@ export default function Dashboard() {
     }
     toast(`Marked ${ids.length} as ${status}`, 'success')
     setSelectedRowIds(new Set())
-    await loadRows(sort, filters)
+    await loadRows()
   }
 
   const bulkFollowUp = async (preset) => {
@@ -464,7 +466,7 @@ export default function Dashboard() {
     }
     toast(`Set follow-up for ${ids.length} applications`, 'success')
     setSelectedRowIds(new Set())
-    await loadRows(sort, filters)
+    await loadRows()
   }
 
   const toggleRowSelection = (rowId) => {
@@ -489,6 +491,7 @@ export default function Dashboard() {
   }
 
   const deleteRows = async (rowsToRemove, label) => {
+    if (loading || !settledQueryRef.current || navigationBlockedRef.current) return
     if (rowsToRemove.length === 0) {
       return
     }
@@ -512,7 +515,7 @@ export default function Dashboard() {
     }
 
     await api.deleteRows(rowsToRemove.map((row) => row.id), mode)
-    await loadRows(sort, filters)
+    await loadRows()
   }
 
   const deleteSelectedRows = () => {
@@ -529,11 +532,12 @@ export default function Dashboard() {
     const ids = [...selectedRowIds]
     const result = await api.bulkCreateApplicationsFromRows(ids)
     toast(`Created: ${result.created}, Updated: ${result.updated}`, 'success')
-    await loadRows(sort, filters)
+    await loadRows()
   }
 
   const openBatch = async (selectedRows = null) => {
-    if (batchLock.current) return
+    if (batchLock.current || loading || navigationBlockedRef.current || !settledQueryRef.current) return
+    const requestId = requestSequenceRef.current
     batchLock.current = true
     setOpeningBatch(true)
     let tabs = []
@@ -546,13 +550,18 @@ export default function Dashboard() {
       const candidates = selectedRows || (await api.getRows({
         ...sort, ...filters, unopenedOnly: true, openableOnly: true, page: 1, pageSize: 5,
       })).rows
+      if (requestId !== requestSequenceRef.current || !settledQueryRef.current) {
+        tabs.forEach(tab => { try { tab.close() } catch { /* Already closed. */ } })
+        toast('Filters changed before the jobs could be opened. Retry with the current filters.', 'warning')
+        return
+      }
       const result = await openJobs(tabs, candidates, api.openRow)
       if (!candidates.length) toast('No unopened links match the current filters.', 'warning')
       else if (result.failed) toast(`Opened ${result.opened} tabs, but ${result.failed} visits could not be saved. Refresh before retrying.`, 'error')
       else toast(`Opened ${result.opened} links.`, 'success')
       if (candidates.length > tabs.length) toast('Some tabs were blocked. Allow pop-ups for JobGrid, then retry.', 'warning')
       if (result.invalid) toast('Skipped an invalid or unavailable link.', 'warning')
-      await loadRows(sort, filters)
+      if (requestId === requestSequenceRef.current) await loadRows()
     } catch {
       tabs.forEach((tab) => { try { if (tab.location.href === 'about:blank') tab.close() } catch { /* Already navigated. */ } })
       toast('Could not load or refresh jobs. Please retry.', 'error')
@@ -606,11 +615,12 @@ export default function Dashboard() {
   }
 
   const sendNext5ToApplications = async () => {
+    if (loading || !settledQueryRef.current || navigationBlockedRef.current) return
     const unclicked = rows.filter((r) => !r.clicked).slice(0, 5)
     if (unclicked.length === 0) { toast('No unclicked rows remaining', 'warning'); return }
     const result = await api.bulkCreateApplicationsFromRows(unclicked.map((r) => r.id))
     toast(`Sent ${unclicked.length} to Applications: ${result.created} created, ${result.updated} updated`, 'success')
-    await loadRows(sort, filters)
+    await loadRows()
   }
 
   const exportApplyPilot = () => {
@@ -646,7 +656,7 @@ export default function Dashboard() {
   const [exportScope, setExportScope] = useState('all')
 
   const handleExport = async () => {
-    if (loading || !settledQueryRef.current) {
+    if (loading || !settledQueryRef.current || navigationBlockedRef.current) {
       toast('Wait for the current filters to finish loading before exporting.', 'warning')
       return
     }
@@ -664,8 +674,13 @@ export default function Dashboard() {
     }
     const visibleCols = orderedColumns.filter((col) => !hidden.includes(col))
     if (visibleCols.length > 0 && visibleCols.length < orderedColumns.length) params.columns = visibleCols.join(',')
+    const requestId = requestSequenceRef.current
     try {
       const res = await api.exportDashboard(params)
+      if (requestId !== requestSequenceRef.current || !settledQueryRef.current) {
+        toast('Filters changed before the export completed. No file was downloaded.', 'warning')
+        return
+      }
       const ext = exportFormat === 'json' ? 'json' : 'csv'
       const blob = new Blob([res.data], { type: ext === 'json' ? 'application/json' : 'text/csv' })
       const url = URL.createObjectURL(blob)
@@ -795,11 +810,11 @@ export default function Dashboard() {
             <option value="filtered">Filtered rows</option>
             <option value="selected">Selected rows</option>
           </select>
-          <button className="btn btn-grey" onClick={handleExport} disabled={loading}>Download</button>
+          <button className="btn btn-grey" onClick={handleExport} disabled={loading || Boolean(queryError || loadError)}>Download</button>
           <span style={{ borderLeft: '1px solid #d1d5db', height: 20, margin: '0 4px' }} />
           <BackupRestore
   onRestored={() => Promise.all([
-    loadRows(sort, filters, 1),
+    loadRows(undefined, undefined, 1),
     api.getApplications({ page: 1, page_size: 1 }),
     api.getCompanies({ page: 1, page_size: 1 }),
   ])}
@@ -1032,7 +1047,7 @@ export default function Dashboard() {
               <strong>{selectedRowIds.size}</strong> selected
             </div>
             <button className="btn btn-blue" onClick={openSelected} disabled={selectedRowIds.size === 0}>Open selected</button>
-            <button className="btn btn-blue" onClick={openNext5} disabled={openingBatch || loading}>{openingBatch ? 'Opening…' : 'Open top 5 unopened'}</button>
+            <button className="btn btn-blue" onClick={openNext5} disabled={openingBatch || loading || Boolean(queryError || loadError)}>{openingBatch ? 'Opening…' : 'Open top 5 unopened'}</button>
             <button className="btn btn-blue" onClick={sendToApplications} disabled={selectedRowIds.size === 0} title="Track selected jobs without confirming submission">Send selected to Applications</button>
             <button className="btn btn-green" onClick={() => bulkStatusAction('applied')} disabled={selectedRowIds.size === 0} title="Confirm submission of selected jobs">Mark selected as applied</button>
             <button className="btn btn-blue" onClick={sendNext5ToApplications}>Send next 5 to Applications</button>
@@ -1121,7 +1136,7 @@ export default function Dashboard() {
         ) : loadError ? (
           <div className="empty-state" role="alert">
             <p>{loadError}</p>
-            <button type="button" className="btn btn-grey" onClick={() => loadRows(sort, filters)}>Retry jobs</button>
+            <button type="button" className="btn btn-grey" onClick={() => loadRows()}>Retry jobs</button>
           </div>
         ) : rows.length === 0 ? (
           <div className="empty-state">
