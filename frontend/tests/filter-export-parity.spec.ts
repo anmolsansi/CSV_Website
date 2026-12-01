@@ -336,6 +336,33 @@ test.describe('Issue #219 country filter parity', () => {
     await expect(page.getByRole('button', {name: 'Remove India'})).toHaveCount(0)
   })
 
+  test('country controls remain keyboard operable and contained at a narrow viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/?location_country_mode=exclude&location_countries=India%3BGermany')
+    const control = page.locator('.country-filter-control')
+    const search = page.getByLabel('Search countries')
+    const chip = page.getByRole('button', { name: 'Remove India' })
+    await expect(chip).toBeEnabled()
+    await search.focus()
+    await expect(search).toBeFocused()
+    await search.press('a')
+    await expect(search).toHaveValue('a')
+    const layout = await control.evaluate(element => {
+      const bounds = element.getBoundingClientRect()
+      return Array.from(element.querySelectorAll('select, input, button')).every(child => {
+        const rect = child.getBoundingClientRect()
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+      })
+    })
+    expect(layout).toBe(true)
+    await chip.focus()
+    await expect(chip).toBeFocused()
+    await chip.press('Enter')
+    await expect(chip).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Remove Germany' })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'Excluding 1 country' })).toBeVisible()
+  })
+
   test('invalid restored country query does not load or export unrestricted jobs', async ({ page }) => {
     const requests: string[] = []
     page.on('request', req => {
