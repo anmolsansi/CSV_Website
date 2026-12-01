@@ -25,3 +25,8 @@ test('ambiguous legacy values cannot silently become multiple tokens', () => {
   assert.throws(() => countryFilterPatch('exclude', ['India;Canada']))
   assert.throws(() => countryFilterPatch('include', ['']))
 })
+
+
+test('restored duplicate selections retain the first display value', () => {
+  assert.deepEqual(countrySelection({locationCountries: 'India;INDIA;Canada'}).countries, ['India', 'Canada'])
+})

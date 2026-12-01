@@ -14,7 +14,9 @@ export function countrySelection(filters) {
   const selected = filters.locationCountries
     ? filters.locationCountries.split(';').map(value => value.trim()).filter(Boolean)
     : filters.locationCountry ? [filters.locationCountry] : []
-  const countries = [...new Map(selected.map(value => [countryKey(value), value])).values()]
+  const unique = new Map()
+  for (const value of selected) if (!unique.has(countryKey(value))) unique.set(countryKey(value), value)
+  const countries = [...unique.values()]
   return {
     mode: filters.locationCountryMode || (countries.length ? 'include' : 'all'),
     countries,
@@ -24,7 +26,7 @@ export function countrySelection(filters) {
 export function countryFilterPatch(mode, countries) {
   if (mode === 'all') return {...EMPTY_COUNTRY_FILTER}
   if (mode !== 'include' && mode !== 'exclude') throw new Error('Invalid country filter mode')
-  if (countries.some(value => typeof value !== 'string' || value.includes(';'))) {
+  if (countries.some(value => typeof value !== 'string' || !value.trim() || value.includes(';'))) {
     throw new Error('Clear the legacy country value before selecting multiple countries.')
   }
   const patch = {
