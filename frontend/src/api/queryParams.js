@@ -9,6 +9,8 @@ const DASHBOARD_FIELDS = [
   ['groupBy', 'group_by', 'string'],
   ['locationGroup', 'location_group', 'string'],
   ['locationCountry', 'location_country', 'string'],
+  ['locationCountryMode', 'location_country_mode', 'countryMode'],
+  ['locationCountries', 'location_countries', 'countryList'],
   ['locationCity', 'location_city', 'string'],
   ['searchBucket', 'search_bucket', 'string'],
   ['decision', 'decision', 'string'],
@@ -91,10 +93,49 @@ function parseNumber(value, key) {
   return parsed
 }
 
+function normalizeCountryList(value) {
+  if (typeof value !== 'string') throw new Error('Invalid locationCountries')
+  if (Array.from(value).length > 4096) throw new Error('Country selection exceeds 4096 characters')
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(value)) throw new Error('Country selection contains control characters')
+  if (!value.trim()) return ''
+  const tokens = value.split(';').map(country => country.trim())
+  if (tokens.length > 250 || tokens.some(country => !country || Array.from(country).length > 128)) {
+    throw new Error('Invalid country selection')
+  }
+  return tokens.join(';')
+}
+
+function validateCountryKeys(input, record, values) {
+  const groups = [
+    ['locationCountryMode', 'location_country_mode'],
+    ['locationCountries', 'location_countries'],
+    ['locationCountry', 'location_country'],
+  ]
+  const hasNew = groups.slice(0, 2).some(group => group.some(key => Object.prototype.hasOwnProperty.call(record, key)))
+  if (!hasNew) return
+  const params = typeof input === 'string' ? new URLSearchParams(input) : input instanceof URLSearchParams ? input : null
+  for (const group of groups) {
+    if (group.filter(key => Object.prototype.hasOwnProperty.call(record, key)).length > 1 ||
+        (params && group.some(key => params.getAll(key).length > 1))) {
+      throw new Error('Repeated or conflicting country filter parameters')
+    }
+  }
+  const legacy = record.locationCountry ?? record.location_country
+  if (legacy != null && typeof legacy !== 'string') throw new Error('Invalid legacy country')
+  if (values.locationCountry && (values.locationCountries || values.locationCountryMode === 'exclude')) {
+    throw new Error('Conflicting legacy and new country filters')
+  }
+}
+
 function normalizeValue(value, type, key) {
   if (value === undefined || value === null) return null
   if (type === 'boolean') return parseBoolean(value, key)
   if (type === 'number') return parseNumber(value, key)
+  if (type === 'countryMode') {
+    if (value !== 'include' && value !== 'exclude') throw new Error('Invalid locationCountryMode')
+    return value
+  }
+  if (type === 'countryList') return normalizeCountryList(value)
   return String(value)
 }
 
@@ -127,6 +168,10 @@ function normalizeQuery(input, fields, { allowMeta = true, metaKeys = [] } = {})
     }
   }
 
+  if (fields === DASHBOARD_FIELDS) {
+    try { validateCountryKeys(input, record, values) }
+    catch (error) { errors.push(error.message) }
+  }
   return { values, unsupportedKeys, errors }
 }
 
@@ -140,7 +185,7 @@ function serializeQuery(input, fields, { includePagination = true, includeFalse 
     if (!includePagination && (canonical === 'page' || canonical === 'pageSize')) continue
     if (!Object.prototype.hasOwnProperty.call(values, canonical)) continue
     const value = values[canonical]
-    if (type === 'string' && value === '') continue
+    if ((type === 'string' || type === 'countryList') && value === '') continue
     if (type === 'boolean' && value === false && !includeFalse) continue
     params[wire] = value
   }
