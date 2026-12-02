@@ -9,7 +9,7 @@ export function parseCsvLinks(source) {
     throw new Error('Choose a UTF-8 CSV file no larger than 2 MiB.')
   }
   const text = source.replace(/^\uFEFF/, '')
-  if (text.includes('\0') || text.includes('\uFFFD')) throw new Error('Choose a valid UTF-8 CSV file.')
+  if (text.includes('\0')) throw new Error('CSV contains an invalid null character.')
   const records = []
   let row = [], cell = '', mode = 'start'
   const finishCell = () => {
@@ -19,8 +19,9 @@ export function parseCsvLinks(source) {
     mode = 'start'
   }
   const finishRow = () => {
+    const hasField = row.length > 0 || cell.length > 0 || mode !== 'start'
     finishCell()
-    if (!(row.length === 1 && row[0] === '')) records.push(row)
+    if (hasField) records.push(row)
     if (records.length > CSV_LIMITS.rows + 1) throw new Error('CSV exceeds 10,000 data rows.')
     row = []
   }

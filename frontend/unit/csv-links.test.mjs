@@ -44,3 +44,10 @@ test('bounded imports reject excessive columns, rows and bytes', () => {
   assert.throws(() => parseCsvLinks('url\n' + 'https://example.test\n'.repeat(10001)), /10,000/)
   assert.throws(() => parseCsvLinks('x'.repeat(2 * 1024 * 1024 + 1)), /2 MiB/)
 })
+
+test('explicit quoted empty single-column row is retained as an invalid link', () => {
+  const parsed = parseCsvLinks('URL\n""\n\nhttps://example.test/a\n')
+  assert.deepEqual(parsed.rows, [[''], ['https://example.test/a']])
+  const data = createCsvDataset(parsed, 'x', 0)
+  assert.deepEqual(filterCsvLinks(data, '', 'invalid'), [0])
+})
