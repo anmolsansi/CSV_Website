@@ -88,3 +88,75 @@ test('company directory errors can be retried', async ({ page }) => {
   await expect(page.getByRole('region', { name: 'Remembered companies' })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+
+test('top ten opens the first ten matching unopened jobs, then only the remainder', async ({ page, context }) => {
+  const suffix = Date.now();
+  const company = `TopTen Browser ${suffix}`;
+  const prefix = `https://example.test/top-ten-${suffix}/`;
+  const matching = Array.from({ length: 12 }, (_, i) =>
+    `${prefix}${String(i).padStart(2, '0')},Matching Job ${String(i).padStart(2, '0')},${company},Canada,greenhouse`);
+  const excluded = [
+    `${prefix}india,AAA excluded,${company},India,greenhouse`,
+    `${prefix}mixed,AAB excluded,${company},"Canada; India",greenhouse`,
+    `${prefix}ats,AAC wrong ATS,${company},Canada,lever`,
+  ];
+  const csv = ['url,title,company_guess,country,ats_group', ...matching, ...excluded].join('\n');
+  const upload = await context.request.post('http://localhost:8000/upload', {
+    multipart: { file: { name: 'top-ten.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) } },
+  });
+  expect(upload.ok()).toBeTruthy();
+  await context.route('https://example.test/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Test job</h1>' }));
+  const query = new URLSearchParams({ q: company, location_country_mode: 'exclude', location_countries: 'India',
+    ats_group: 'greenhouse', sort_by: 'title', sort_dir: 'asc', page: '2', page_size: '5' });
+  await page.goto('/?' + query.toString());
+  const ten = page.getByRole('button', { name: 'Open top 10 unopened', exact: true });
+  const five = page.getByRole('button', { name: 'Open top 5 unopened', exact: true });
+  await expect(ten).toBeEnabled();
+  await expect(five).toBeEnabled();
+  const batch = page.waitForResponse(r => {
+    const u = new URL(r.url());
+    return u.pathname.endsWith('/rows') && u.searchParams.get('page_size') === '10' &&
+      u.searchParams.get('openable_only') === 'true' && r.ok();
+  });
+  await ten.click();
+  const response = await batch;
+  const params = new URL(response.url()).searchParams;
+  for (const [key, value] of Object.entries({ q: company, location_country_mode: 'exclude',
+    location_countries: 'India', ats_group: 'greenhouse', sort_by: 'title', sort_dir: 'asc',
+    page: '1', page_size: '10', unopened_only: 'true', openable_only: 'true' })) {
+    expect(params.get(key)).toBe(value);
+  }
+  const firstTen = Array.from({ length: 10 }, (_, i) => prefix + String(i).padStart(2, '0'));
+  expect((await response.json()).rows.map((r: any) => r.data.url)).toEqual(firstTen);
+  await expect(page.getByText('Opened 10 links.', { exact: true })).toBeVisible();
+  await expect.poll(() => context.pages().filter(p => p !== page && p.url().startsWith(prefix)).map(p => p.url()).sort()).toEqual(firstTen);
+  for (const popup of context.pages().filter(p => p !== page)) {
+    expect(await popup.evaluate(() => window.opener)).toBeNull();
+    await popup.close();
+  }
+  await expect(ten).toBeEnabled();
+  await ten.click();
+  await expect(page.getByText('Opened 2 links.', { exact: true })).toBeVisible();
+  await expect.poll(() => context.pages().filter(p => p !== page && p.url().startsWith(prefix)).map(p => p.url()).sort()).toEqual([prefix + '10', prefix + '11']);
+  for (const popup of context.pages().filter(p => p !== page)) await popup.close();
+  await expect(five).toBeEnabled();
+  await five.click();
+  await expect(page.getByText('No unopened links match the current filters.', { exact: true })).toBeVisible();
+  await expect.poll(() => context.pages().length).toBe(1);
+});
+
+test('top ten handles blocked popups without recording visits', async ({ page }) => {
+  let visits = 0;
+  page.on('request', r => { if (/\/rows\/\d+\/click$/.test(r.url())) visits++; });
+  await page.goto('/');
+  const ten = page.getByRole('button', { name: 'Open top 10 unopened', exact: true });
+  const five = page.getByRole('button', { name: 'Open top 5 unopened', exact: true });
+  await expect(ten).toBeEnabled();
+  await page.evaluate(() => { window.open = () => null; });
+  await ten.click();
+  await expect(page.getByText('Allow pop-ups for JobGrid in Chrome, then retry.', { exact: true })).toBeVisible();
+  expect(visits).toBe(0);
+  await expect(ten).toBeEnabled();
+  await expect(five).toBeEnabled();
+});

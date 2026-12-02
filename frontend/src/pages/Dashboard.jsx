@@ -258,7 +258,8 @@ export default function Dashboard() {
   const [activePreset, setActivePreset] = useState(null)
   const toast = useToast()
   const batchLock = useRef(false)
-  const [openingBatch, setOpeningBatch] = useState(false)
+  const [openingBatchSize, setOpeningBatchSize] = useState(null)
+  const openingBatch = openingBatchSize !== null
   const settledQueryRef = useRef(null)
   const requestSequenceRef = useRef(0)
   const latestRequestRef = useRef({ sort: initialNavigation.sort, filters: initialFilters, page: initialNavigation.page, pageSize: initialNavigation.pageSize })
@@ -535,20 +536,20 @@ export default function Dashboard() {
     await loadRows()
   }
 
-  const openBatch = async (selectedRows = null) => {
+  const openBatch = async (selectedRows = null, limit = 5) => {
     if (batchLock.current || loading || navigationBlockedRef.current || !settledQueryRef.current) return
     const requestId = requestSequenceRef.current
     batchLock.current = true
-    setOpeningBatch(true)
+    setOpeningBatchSize(selectedRows ? 'selected' : limit)
     let tabs = []
     try {
-      tabs = reserveTabs(selectedRows ? selectedRows.length : 5)
+      tabs = reserveTabs(selectedRows ? selectedRows.length : limit)
       if (!tabs.length) {
         toast('Allow pop-ups for JobGrid in Chrome, then retry.', 'warning')
         return
       }
       const candidates = selectedRows || (await api.getRows({
-        ...sort, ...filters, unopenedOnly: true, openableOnly: true, page: 1, pageSize: 5,
+        ...sort, ...filters, unopenedOnly: true, openableOnly: true, page: 1, pageSize: limit,
       })).rows
       if (requestId !== requestSequenceRef.current || !settledQueryRef.current) {
         tabs.forEach(tab => { try { tab.close() } catch { /* Already closed. */ } })
@@ -567,14 +568,15 @@ export default function Dashboard() {
       toast('Could not load or refresh jobs. Please retry.', 'error')
     } finally {
       batchLock.current = false
-      setOpeningBatch(false)
+      setOpeningBatchSize(null)
     }
   }
 
   const openSelected = () => {
     if (selectedRowIds.size) return openBatch(rows.filter((row) => selectedRowIds.has(row.id)))
   }
-  const openNext5 = () => openBatch()
+  const openNext5 = () => openBatch(null, 5)
+  const openNext10 = () => openBatch(null, 10)
 
   const toggleDensity = () => {
     const idx = DENSITY_OPTIONS.indexOf(density)
@@ -1047,7 +1049,8 @@ export default function Dashboard() {
               <strong>{selectedRowIds.size}</strong> selected
             </div>
             <button className="btn btn-blue" onClick={openSelected} disabled={selectedRowIds.size === 0}>Open selected</button>
-            <button className="btn btn-blue" onClick={openNext5} disabled={openingBatch || loading || Boolean(queryError || loadError)}>{openingBatch ? 'Opening…' : 'Open top 5 unopened'}</button>
+            <button className="btn btn-blue" onClick={openNext5} disabled={openingBatch || loading || Boolean(queryError || loadError)}>{openingBatchSize === 5 ? 'Opening…' : 'Open top 5 unopened'}</button>
+            <button className="btn btn-blue" onClick={openNext10} disabled={openingBatch || loading || Boolean(queryError || loadError)}>{openingBatchSize === 10 ? 'Opening…' : 'Open top 10 unopened'}</button>
             <button className="btn btn-blue" onClick={sendToApplications} disabled={selectedRowIds.size === 0} title="Track selected jobs without confirming submission">Send selected to Applications</button>
             <button className="btn btn-green" onClick={() => bulkStatusAction('applied')} disabled={selectedRowIds.size === 0} title="Confirm submission of selected jobs">Mark selected as applied</button>
             <button className="btn btn-blue" onClick={sendNext5ToApplications}>Send next 5 to Applications</button>

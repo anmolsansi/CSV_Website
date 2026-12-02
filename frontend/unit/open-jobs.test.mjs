@@ -61,3 +61,25 @@ test('closed reserved tabs do not prevent remaining tabs opening', async () => {
   assert.equal(result.opened, 1)
   assert.deepEqual(visited, [1])
 })
+
+
+test('reserves ten tabs and opens only available matching rows in order', async () => {
+  const tabs = reserveTabs(10, { open: () => tab() })
+  const visited = []
+  const candidates = Array.from({ length: 7 }, (_, index) => row(index + 1))
+  assert.equal(tabs.length, 10)
+  assert.ok(tabs.every(t => t.opener === null))
+  assert.deepEqual(await openJobs(tabs, candidates, id => visited.push(id)), { opened: 7, invalid: 0, failed: 0 })
+  assert.deepEqual(visited, [1, 2, 3, 4, 5, 6, 7])
+  assert.ok(tabs.slice(7).every(t => t.closed))
+})
+
+test('partially blocked ten-tab batches track only opened jobs', async () => {
+  let calls = 0
+  const tabs = reserveTabs(10, { open: () => calls++ < 4 ? tab() : null })
+  const visited = []
+  const candidates = Array.from({ length: 10 }, (_, index) => row(index + 1))
+  assert.equal(tabs.length, 4)
+  assert.deepEqual(await openJobs(tabs, candidates, id => visited.push(id)), { opened: 4, invalid: 0, failed: 0 })
+  assert.deepEqual(visited, [1, 2, 3, 4])
+})
