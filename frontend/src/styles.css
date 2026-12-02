@@ -1832,3 +1832,15 @@ textarea:focus-visible {
 .country-filter-chip:focus-visible { outline: 2px solid var(--color-border-focus, #2563eb); }
 .country-filter-chip:disabled { opacity: .5; cursor: not-allowed; }
 .country-filter-summary { font-size: 12px; color: var(--color-text-secondary, #374151); margin: 0; }
+
+
+/* Generic CSV workspace: scoped styles, bounded table layout. */
+.csv-links-page { padding: 1rem; min-width: 0; }
+.csv-links-panel { border: 1px solid currentColor; border-radius: 8px; margin: 1rem 0; padding: 1rem; min-width: 0; }
+.csv-links-panel > label, .csv-links-controls label { display: flex; flex-direction: column; gap: .35rem; }
+.csv-links-controls, .csv-links-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: .75rem 0; }
+.csv-links-controls label { flex: 1 1 200px; min-width: 0; max-width: 360px; }
+.csv-links-controls select, .csv-links-controls input { max-width: 100%; }
+.csv-links-table { max-width: 100%; overflow: auto; }
+.csv-links-table table { width: max-content; min-width: 100%; }
+.csv-links-table td, .csv-links-table th { max-width: 360px; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }

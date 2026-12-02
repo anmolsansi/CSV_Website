@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 
 const ACTIONS = [
+  { id: 'nav-csv-links', label: 'Go to CSV Links', category: 'Navigation', action: 'navigate', path: '/csv-links' },
   { id: 'nav-dashboard', label: 'Go to Job Links', shortcut: 'G J', category: 'Navigation', action: 'navigate', path: '/' },
   { id: 'nav-applications', label: 'Go to Applications', shortcut: 'G A', category: 'Navigation', action: 'navigate', path: '/applications' },
   { id: 'nav-analytics', label: 'Go to Analytics', shortcut: 'G N', category: 'Navigation', action: 'navigate', path: '/analytics' },
