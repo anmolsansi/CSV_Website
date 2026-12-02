@@ -1,103 +1,155 @@
-# JobGrid Development Roadmap
+# Opened Links in Applications · implementation roadmap
 
-**Updated:** November 15, 2026  
-**Status:** AL Phase 1 merged in PR #205; AL Phase 2 merged in PR #207. Phase 3 AL-13–AL-17 code and tests are CI-verified in PR #209, awaiting review/merge and separate authorized staging acceptance. Phase 4 remains planned.  
-**Repository:** [anmolsansi/CSV_Website](https://github.com/anmolsansi/CSV_Website)
+A job seeker opens a posting on Monday, returns on Friday, and wants to find it even if they never tracked it. **Opened Links** should show the first recorded visit. If they later confirm a submission, the same entry should say **Applied** and lead to its application. Opening the page must never create a submission.
 
-## Current priority: Application Ledger 2.0
+[Feature PRD](docs/PRD_APPLICATIONS_JOB_LINKS_SYNC.md) · [JobGrid build guide](docs/JOBGRID_BUILD_GUIDE.md) · [Earlier Application Ledger requirements](docs/PRD_APPLICATION_LEDGER_V2.md) · [Previous development plan at the inspected revision](https://github.com/anmolsansi/CSV_Website/blob/517c429/development.md)
 
-**Product Requirements Document:** [`docs/PRD_APPLICATION_LEDGER_V2.md`](docs/PRD_APPLICATION_LEDGER_V2.md)
+## Starting point
 
-**Phase 1 implementation review:** [PR #205](https://github.com/anmolsansi/CSV_Website/pull/205) · [tracking issue #204](https://github.com/anmolsansi/CSV_Website/issues/204) · [contract audit](docs/AL_PHASE1_APPLICATION_AUDIT.md)
+Inspected local main at `517c429`. Dashboard already reserves tabs, skips invalid URLs and reports failed visit writes. The click endpoint records the first visit. Applications currently lists `JobTrack` records. Filtering that list for opened jobs misses visits with no track. Its Ever Applied predicate is `JobTrack.applied_at IS NOT NULL`. The existing Add Application screen already has an explicit review step, duplicate handling, a user-entered submission date and retry receipts.
 
-The branch `al-phase1-application-ledger` includes the Ever Applied filter,
-historical CSV/JSON export correction, separate opened/applied date controls,
-Anmol View status visibility, and backend/Playwright regressions.
-Implementation commits and passing individual checks do **not** authorize a
-production release. Keep AL-01–AL-06 checkboxes open until the focused CI gate,
-integration review, and approved staging verification are recorded. No
-production history was repaired or migrated.
+Work below adds a fourth view. The separate CSV Links browser tool, standalone browser history, application exports, ledger totals and bulk backfill stay outside this release. Archived rows qualify. A deleted row is recoverable only through retained evidence. The amount of recoverable hosted history is unknown until reconciliation.
 
+## Roadmap
 
-**Phase 2 implementation:** [PR #207](https://github.com/anmolsansi/CSV_Website/pull/207) · [issue #206](https://github.com/anmolsansi/CSV_Website/issues/206) · [architecture](docs/AL_PHASE2_ARCHITECTURE.md) · [UI guide](docs/AL_PHASE2_UI_GUIDE.md) · [passed CI evidence](docs/AL_PHASE2_VALIDATION.md). AL-07–AL-12 are implementation-checked, not production-accepted. Authenticated staging and deployment require separate approval.
+| Milestone | Tickets | What you can demonstrate at the exit |
+|---|---|---|
+| 1. Recover the visits | OL-01–10 | Two imports and a surviving event yield one row per distinct posting, including undated history. |
+| 2. Describe each job | OL-11–19 | An owner sees the best available labels and only unambiguous application details. |
+| 3. Serve the list | OL-20–30 | A signed-in request returns the right slice of a fully filtered, ordered result. |
+| 4. Browse the history | OL-31–48 | A user can reach the view, search across pages, return to it, and retry a failed load. |
+| 5. Confirm a submission | OL-49–62 | A user reviews a live or detached visit and can return to the same entry after saving. |
+| 6. Prove coverage and release | OL-63–78 | Both databases pass, browser journeys pass, and authorized hosted evidence accounts for every eligible group. |
 
-**Goal:** Make every explicitly confirmed job application discoverable for life, independent of its current stage, source CSV, or browser session. An opened or saved job is not an applied job.
+## How to take one ticket
 
-**Why:** Phase 1 corrected the old export mistake where status='applied' excluded applications that progressed to Interview, Rejected, or Offer, and restored status visibility in Anmol's View. Phase 2 makes lifetime history discoverable through views, counts and details. The Chrome extension is still not an active production submission tracker.
+Start at the first unchecked ticket in roadmap order. Earlier tickets are the default prerequisites. Use one row of the checklist as the work order. Its bold file label is the edit location in the file map below. Read the linked source and contract first, make the single change before the arrow, then demonstrate the result after the arrow. Test tickets add one named scenario and can use parameterized inputs. A passing check on an existing behavior can close a verification ticket with evidence alone.
 
-**Implementation boundary:** This roadmap records actual shipped-to-branch implementation and CI validation, not a production rollout. No production mutation, backfill, deployment, or active Chrome release is authorized here. Preserve history, owner isolation, and compatibility.
+Keep one reviewable diff per change. Record the ticket ID, command, observed result and documentation impact in the implementation review. When using issue tracking, keep the checklist under one feature issue. Every six or seven tickets, review the cumulative diff and run the affected suite. Keep the release gates open until someone records their results. If a check exposes a separate defect, give that fix its own ticket before continuing dependent work.
 
-### Delivery order
+### File map
 
-| PR | Tasks | Purpose | Exit gate |
-| --- | --- | --- | --- |
-| PR 1 | AL-01 to AL-06 | Fix Ever Applied truth, export parity, date filters, and status visibility | Backend and UI parity regressions pass |
-| PR 2 | AL-07 to AL-12 | My Applications lifetime view, details, counts, search, exports | UI, accessibility, and browser tests pass |
-| PR 3 | AL-13 to AL-17 | Explicit Add Application flow without a CSV | Atomic persistence, identity and replay checks pass |
-| PR 4 | AL-18 to AL-22 | Historical import, missing-date ADR, safety and recovery | Approved schema decision, preview/commit and restore tests pass |
-| Separate | Existing EXT tickets | Optional Chrome-assisted warnings and explicit saves | Real Chrome, permissions, account, staging, and release gates |
+| Label | File to edit or inspect |
+|---|---|
+| Query | New `backend/app/services/opened_links.py`. Read [models](backend/app/models.py), [visit recording and backfill](backend/app/services/lifecycle.py), [job identity](backend/app/services/job_identity.py) and the [Ever Applied predicate](backend/app/services/row_queries.py). |
+| API | [CRM router](backend/app/routers/crm.py). Use the existing session and current-user dependencies. |
+| Backend test | New `backend/tests/test_opened_links.py`. Use [ledger test fixtures and assertions](backend/tests/test_application_ledger_phase1.py) as examples. |
+| Tabs / Page | [Tab definitions](frontend/src/utils/applicationLedgerViews.js), [tab buttons](frontend/src/components/ApplicationLedgerTabs.jsx), [Applications](frontend/src/pages/Applications.jsx). |
+| Client / Panel | [API client](frontend/src/api/client.js) and new `frontend/src/components/OpenedLinks.jsx`. |
+| Dashboard / Form | [Job Links](frontend/src/pages/Dashboard.jsx), [open and URL helper](frontend/src/api/openJobs.js), [Add Application](frontend/src/pages/AddApplication.jsx). For write-side tickets use the [manual write service](backend/app/services/manual_applications.py). |
+| Manual service | [Manual request schema, receipt and transaction](backend/app/services/manual_applications.py). Read the [HTTP error mapping](backend/app/routers/manual_applications.py). |
+| Browser test | New `frontend/tests/opened-links.spec.ts`. See [ledger navigation tests](frontend/tests/application-ledger-phase2.spec.ts) and [submission tests](frontend/tests/manual-applications.spec.ts). |
+| Guide | [JobGrid build guide](docs/JOBGRID_BUILD_GUIDE.md). For a release check, put observations and build revision in the release review. |
 
-### Microtask checklist
+### Contract to use throughout
 
-#### P1 · Correct the existing ledger
+- **Evidence.** Read the owner's `first_visited` events from `row_click` or `legacy_backfill` and the owner's CSV rows where `clicked` is true or `clicked_at` exists. Read archived rows too. An extension-linked CSV row can qualify on its own persisted click state. A track, a first-applied event, a standalone browser visit or a company's name cannot establish a visit.
+- **Identity.** For recognized posting URLs, use the existing conservative URL canonicalizer after checking the [supported detail URL rules](extension/site-rules.js). Keep meaningful path and query identity, including distinct posting IDs. Use the original URL exactly for any other link. Compare the complete identity value when matching. For a stable public key, hash the identity with a canonical/exact prefix. Do not key on a CSV row ID or choose the first plausible track.
+- **Read strategy.** Start with owner-filtered, projected columns, bulk lookups and one pure grouping step. Event URLs survive row deletion and may lack a stored canonical key. For the first implementation, grouping and pagination may run in the service after the scoped reads. Measure memory and latency at realistic sizes before release. Escalate a failing read budget to the reviewer with both database measurements before designing an index or materialized history. No migration or background writes are planned.
+- **API.** `GET /crm/opened-links?q=engineer&application_state=all&page=1&page_size=50`. Defaults are empty search, all states, page 1, 50 items. Follow CRM bounds of page ≥ 1 and page size 1–500. Return 200 for empty results and out-of-range pages, 401 for a signed-out request and FastAPI's 422 validation response for invalid parameters. An internal failure follows the existing API error path. The client offers Retry.
+- **Example response.** Title, company, timestamp, application ID and current stage may be null. Proposed additive fields `needs_review` (boolean) and `review_track_ids` (ordered owner-scoped integer IDs, empty for unambiguous groups) support duplicate review. An unresolved group uses the Opened state until a confirmed track can be attributed to it.
 
-- [ ] **AL-01 — Audit application truth:** Inventory JobTrack, first_applied lifecycle events, status transitions, query/export/analytics contracts; document existing bad or ambiguous records without mutating data.
-- [ ] **AL-02 — Canonical Ever Applied filter:** Use applied_only and recorded first-applied evidence, independent of current stage; document legacy exceptions; keep current status filtering separate.
-- [ ] **AL-03 — Correct Applied-only export:** Make CSV/JSON export use the same lifetime applied predicate and date boundaries as list view; include transitioned interview, offer, and rejected roles.
-- [ ] **AL-04 — Separate application and open dates:** Support applied_at date filtering and sorting, preserve opened_at filters, clarify quick-range meanings, and default My Applications to all-time.
-- [ ] **AL-05 — Show status in Anmol's View:** Remove the preset-specific showAppStatus suppression and keep bulk Mark applied vs Send to Applications actions clear.
-- [ ] **AL-06 — Protect historical truth with tests:** Add PostgreSQL/SQLite and browser regressions for transitions, replays, deletion, auth, and list/export parity.
+```json
+{"items":[{"job_key":"exact-<digest>","url":"https://example.org/jobs/17","title":null,"company":null,"first_opened_at":null,"application_state":"opened","application_id":null,"current_stage":null,"needs_review":false,"review_track_ids":[]}],"total":1,"page":1,"page_size":50}
+```
 
-#### P2 · My Applications user experience
+- **Confirmation design.** Use the existing review-first Add Application form for both retained and detached visits. This gives both paths the same date, duplicate and receipt semantics. The dashboard row bulk action sets a status by exact URL and can change an existing stage. Prefill only URL, title and company using router state, alongside the group key and any review IDs. A confirmed group's detail link uses `/applications?tab=applied&track_id=<id>`. An ambiguous group opens duplicate review. Validate identity again at save time because another tab may have confirmed the job since the list loaded.
+- **Verification commands.** Use the repository's test environment from [PostgreSQL CI](.github/workflows/ci.yml) or [SQLite CI](.github/workflows/c07-sqlite.yml) with a disposable database. From `backend/` run `python -m pytest tests/test_opened_links.py -k <scenario>`, substituting the test name. From `frontend/` run `node --test unit/open-jobs.test.mjs`, `npm run build`, or `npx playwright test tests/opened-links.spec.ts --project=chromium -g "<scenario>"`. Use the existing tests until the named new file exists.
 
-- [x] **AL-07 — Build My Applications views:** Provide Ever Applied, All Tracked, and Follow-ups views with stable URLs, pagination, search, and accessible empty/error states.
-- [x] **AL-08 — Add accurate summary cards:** Show lifetime applied, interview, offer, and due-follow-up counts using documented semantics; reconcile with analytics without double counting.
-- [x] **AL-09 — Design application list:** Show company, role, first applied date, latest stage, last update, and follow-up; sort predictably and show unknown values explicitly.
-- [x] **AL-10 — Improve detail and history:** Reuse existing timeline/evidence, follow-up, and company history components; preserve deep links and date corrections requiring reasons.
-- [x] **AL-11 — Unify filters and export:** Keep saved-view query serialization, full-results filtering, and selected/filtered/lifetime exports consistent under pagination.
-- [x] **AL-12 — Complete UI acceptance:** Run keyboard, narrow-screen, browser, stale request, error, and server pagination tests; verify no regressions to Dashboard.
+## 1 · Recover the visits
 
-#### P3 · Manual application submission
+- [ ] **OL-01 · Query** — Select the signed-in owner's qualifying lifecycle events by kind and source. Read URL and occurrence time directly from the event → an event with a null CSV foreign key still appears.
+- [ ] **OL-02 · Query** — Select eligible CSV evidence using the click flag OR timestamp, with no archive or import-date filter → a timestamp-only archived row qualifies.
+- [ ] **OL-03 · Query** — Implement the exact-URL identity fallback → two unrecognized URLs differing by even one query value have different keys.
+- [ ] **OL-04 · Query** — Apply canonical identity only to recognized posting URLs using the contract above → two tracking-parameter variants of the same recognized posting get one key.
+- [ ] **OL-05 · Query** — Accumulate the two evidence streams by identity → a clicked row, its event and its reimport produce a single group.
+- [ ] **OL-06 · Query** — Reduce visit times to the earliest non-null occurrence per group → two known dates yield the earlier one, and an all-null group stays null.
+- [ ] **OL-07 · Backend test** — Cover legacy row eligibility with a parameterized fixture → flag-only, timestamp-only and archived clicked rows qualify across imports.
+- [ ] **OL-08 · Backend test** — Cover deletion of a visited source row → its surviving event returns the original URL and time.
+- [ ] **OL-09 · Backend test** — Cover the eligibility boundary with one parameterized test → unopened import, capture, sent track, applied-only track and external-only visit each produce zero groups.
+- [ ] **OL-10 · Backend test** — Cover posting identity with URL pairs → recognized variants collapse, distinct posting IDs and distinct unknown URLs stay separate.
 
-**Phase 3 implementation branch:** [`al-phase3-manual-applications`](https://github.com/anmolsansi/CSV_Website/tree/al-phase3-manual-applications) · [tracking issue #208](https://github.com/anmolsansi/CSV_Website/issues/208) · [frozen ADR](docs/AL_PHASE3_MANUAL_APPLICATION_CONTRACT.md) · [implementation guide](docs/AL_PHASE3_IMPLEMENTATION.md). Owner-scoped manual submit API, additive receipt migration and review-first UI are committed. **Implementation verified on branch**: [CI (PostgreSQL/backend, frontend, Playwright)](https://github.com/anmolsansi/CSV_Website/actions/runs/43714682752), [SQLite Release](https://github.com/anmolsansi/CSV_Website/actions/runs/43714682743), and [Browser Timezones](https://github.com/anmolsansi/CSV_Website/actions/runs/43714682810) all passed at `3f80b2d5`. **Review/merge and authorized hosted staging smoke remain separate.** Do not treat green CI as a production rollout.
+## 2 · Describe each job
 
-- [x] **AL-13 — Specify manual submission contract:** Add explicit submission confirmation using a valid job URL, company, title, application date, and account ownership, separate from Capture.
-- [x] **AL-14 — Implement safe application create API:** Add owner-scoped POST /crm/applications with validated fields and stable request idempotency; write JobTrack and first_applied fact atomically.
-- [x] **AL-15 — Prevent duplicate or destructive edits:** Reuse exact/canonical lookup, show company-level possible matches, return conflicts for uncertain matches, and never silently overwrite a prior date.
-- [x] **AL-16 — Ship Add Application UI:** Support manual entry without CSV, date/time zone handling, clear validation, pending/unknown results, and explicit save receipt.
-- [x] **AL-17 — Verify manual-entry behavior:** Test new and existing links, auth isolation, retries, conflicting writes, no synthetic click/visit, and audit/backup parity.
+- [ ] **OL-11 · Query** — Find owner-scoped candidate tracks for each group using the same identity rule, including older tracks missing stored hashes → an old exact URL still matches.
+- [ ] **OL-12 · Query** — Resolve the candidate count → zero yields no application reference, one yields that track, multiple yield null reference and `needs_review=true`.
+- [ ] **OL-13 · Query** — Derive application state from the resolved track's Ever Applied predicate → a confirmed Interview is Applied and an unconfirmed saved track is Opened.
+- [ ] **OL-14 · Query** — Project the confirmed track ID and current stage → a unique confirmed Rejected entry links to its own record.
+- [ ] **OL-15 · Query** — Choose display metadata per field. Take a nonblank value from the unique track first, then the first nonblank matching owned CSV value in row-ID order → a missing track title can be filled without replacing its company.
+- [ ] **OL-16 · Query** — Select a repeatable original URL for each group, preferring the resolved track's matching URL then the lexically first evidence URL → reordering evidence leaves the same link and save target.
+- [ ] **OL-17 · Backend test** — Cover competing tracks → two plausible tracks yield review, null details and no automatic Applied label.
+- [ ] **OL-18 · Backend test** — Cover tenant isolation with the same URL in two accounts → another owner's event, CSV labels and track cannot affect items, state or totals.
+- [ ] **OL-19 · Backend test** — Cover stage changes on one confirmed track → Interview, Rejected and Offer each preserve Applied membership and the original application date.
 
-#### P4 · Historical backfill and recovery
+## 3 · Serve the list
 
-- [ ] **AL-18 — Audit existing import and backup paths:** Evaluate /crm/import/external, CSV source independence, portable backups, evidence, and first-applied migration constraints before designing bulk backfill.
-- [ ] **AL-19 — Resolve unknown date and reapplication ADR:** Choose a nonfabricating, owner-scoped model for date-unknown submissions and repeated applications; approve any additive migration before implementation.
-- [ ] **AL-20 — Implement historical import preview:** Accept reviewed CSV mapping, explicit provenance, duplicate detection, missing-field warnings, and a no-write preview for all candidate rows.
-- [ ] **AL-21 — Add safe commit and recovery:** Require explicit confirmation; write idempotent owner-scoped application facts transactionally, avoid changing existing curated statuses/dates, and support recovery.
-- [ ] **AL-22 — Close import and release acceptance:** Verify backup/restore, exact/canonical collisions, unknown-date cases, PostgreSQL/SQLite CI, staging and documented rollout/rollback gates.
+- [ ] **OL-20 · Query** — Filter groups by a trimmed, case-insensitive literal substring in title, company or URL → a match beyond the original first page is found.
+- [ ] **OL-21 · Query** — Apply the application-state filter → all includes both states, each specific value includes just its state.
+- [ ] **OL-22 · Query** — Sort by earliest known visit descending, nulls last, then stable job key ascending → ties resolve identically on repeated reads.
+- [ ] **OL-23 · Query** — Slice the sorted groups for the requested page while returning the filtered count before slicing → requesting page 3 with 3 matches at size 2 is empty with total 3.
+- [ ] **OL-24 · Query** — Serialize a known first-open timestamp as UTC with an explicit offset or Z → unknown stays JSON null and the browser never interprets a naive time as local.
+- [ ] **OL-25 · API** — Expose the read service at the authenticated GET route with the parameters and envelope above → an owned request returns 200 and invalid state or page bounds return 422.
+- [ ] **OL-26 · Backend test** — Request the list without a session → the normal auth dependency rejects it.
+- [ ] **OL-27 · Backend test** — Request invalid pagination or state values in a parameterized test → every invalid request returns 422.
+- [ ] **OL-28 · Backend test** — Walk a filtered fixture across two pages containing tied and unknown times → every matching key occurs once and both pages report the same full total.
+- [ ] **OL-29 · Backend test** — Request the same visit-only list twice → counts of application tracks, lifecycle facts and receipts remain unchanged.
+- [ ] **OL-30 · Backend test** — Compare Ever Applied list/export membership before and after opening a new job → both contain exactly the prior confirmed set.
 
-### Key invariants and decisions
+## 4 · Browse the history
 
-- **Ever Applied** is historical proof of an explicit application, not the current stage. Reuse the existing `applied_only` predicate initially and reconcile it with `first_applied` event evidence. Do not silently invent missing dates.
-- **Track, open, and apply remain separate.** "Send to Applications" must not imply submission, and captured/saved/visited jobs are not counted as applied.
-- **Historical evidence is durable.** First applied date and lifecycle events remain through status changes, reload, CSV deletion, and restore. Date corrections require a reason.
-- **Account isolation is mandatory.** Owner-scoped queries, idempotent writes, safe duplicates and confirmed save receipts are release blockers.
-- **Unknown dates and reapplications need an ADR.** The existing unique owner/URL track and timestamp-ledger contracts cannot encode both safely without a reviewed design. AL-19 must settle that before Phase 4 mutation work.
-- **Export/list/analytics semantics must agree.** Lifetime submissions are not equivalent to `status='applied'`; current status is an independent facet.
-- **Chrome release is separate.** The existing production extension shell is inert and must not be reported as automatic application capture.
+- [ ] **OL-31 · Client** — Add a GET wrapper that passes only the four supported query parameters → the response exposes items and total.
+- [ ] **OL-32 · Panel** — Load page 1 on mount using the client wrapper → opening the panel after a successful click reads fresh server data.
+- [ ] **OL-33 · Panel** — Ignore superseded responses and unmounted requests → a delayed earlier response cannot replace the latest list.
+- [ ] **OL-34 · Panel** — Render a loading status while an initial request is pending → a slow request never flashes an empty-history message.
+- [ ] **OL-35 · Panel** — Render a retryable load failure → Retry reruns the current query and a failed request never appears as a successful empty page.
+- [ ] **OL-36 · Panel** — Distinguish a successful empty history from a successful filtered miss → the latter tells the user to clear the search or filter.
+- [ ] **OL-37 · Panel** — Render one result per job key with title, company, URL and application state → missing labels fall back to readable URL text.
+- [ ] **OL-38 · Panel** — Make a displayed URL a link only when Dashboard’s `webUrl` accepts it → credential-bearing and non-HTTP(S) values remain plain text.
+- [ ] **OL-39 · Panel** — Render First opened in the user's configured JobGrid timezone → a near-midnight UTC fixture displays the correct local day and null displays “Date unknown”.
+- [ ] **OL-40 · Panel** — Render the existing detail link for a resolved Applied item with its current stage → the link targets the returned application ID.
+- [ ] **OL-41 · Panel** — Add the labeled search input to the server query → changing the text resets the page to 1.
+- [ ] **OL-42 · Panel** — Add the Application state control with All, Opened and Applied → changing state resets the page to 1 and preserves search.
+- [ ] **OL-43 · Panel** — Add page controls based on total and page size → on the final page Next is disabled.
+- [ ] **OL-44 · Panel** — Refetch the current query when the window regains focus → an open recorded in a second tab appears on return.
+- [ ] **OL-45 · Tabs** — Register Opened Links in the existing tab definitions → parsing `?tab=opened` returns `opened` and the keyboard tab strip exposes its label.
+- [ ] **OL-46 · Page** — Select the new results panel when the active URL tab is opened → the tab controls target its labeled panel and ledger-only filters, totals and export controls stay on the three ledger tabs.
+- [ ] **OL-47 · Page** — Bypass the ledger list fetch when entering the opened tab → direct entry, tab selection and Back request only the active data source.
+- [ ] **OL-48 · Dashboard** — Add a “View opened links” navigation link beside Job Links controls → one click lands on the same shareable tab.
 
-### Working agreement and acceptance
+## 5 · Confirm a submission
 
-Each AL microtask receives a scoped commit, narrow tests, code review, documentation impact check, and recorded evidence. Keep every checkbox open until its acceptance passes. Review each phase in a focused pull request. An approved PR or green CI is not proof of production/staging acceptance.
+- [ ] **OL-49 · Form** — Initialize the existing draft from optional router state → URL/title/company populate when supplied, missing fields and application date remain editable, direct Add Application still opens blank.
+- [ ] **OL-50 · Panel** — Route an unconfirmed, unambiguous entry's “Mark applied” action to the prefilled form → a live-row or detached-event URL opens review with zero writes.
+- [ ] **OL-51 · Query** — Return the ambiguous group’s owned candidate IDs in ascending order as `review_track_ids` → zero or one candidate returns an empty list.
+- [ ] **OL-52 · Panel** — Route an ambiguous group’s “Review matches” action to the existing form with its review IDs in router state → the user lands in review without submitting.
+- [ ] **OL-53 · Form** — Render the supplied candidate IDs as review choices in the existing duplicate UI → each opens `/applications?tab=all&track_id=<id>` and no candidate is preselected.
+- [ ] **OL-54 · Form** — Keep a draft with unresolved review IDs in review mode → the user can inspect existing records and return to refresh the group; the form offers no new submission while ambiguity remains.
+- [ ] **OL-55 · Manual service** — Accept an optional `opened_job_key` string in the existing manual request schema and include it in the receipt fingerprint when supplied → a normal manual request retains its previous fingerprint.
+- [ ] **OL-56 · Manual service** — Recheck a supplied group key under the existing confirmation transaction after receipt replay and before mutation → a missing group, changed URL identity, existing confirmation or multiple candidates returns a review conflict with no write. Reuse existing 409 detail/matches format and owner lock.
+- [ ] **OL-57 · Form** — Include the draft’s `opened_job_key` when confirming from history → the server can detect a stale selection and the existing conflict UI displays its response.
+- [ ] **OL-58 · Form** — Add a return link to Opened Links on the existing save receipt for a history-originated draft → after returning, the refetched entry is Applied.
+- [ ] **OL-59 · Backend test** — Replay a history confirmation after the job advances to Interview → the original submission date and stage survive and no second track is created.
+- [ ] **OL-60 · Backend test** — Introduce a competing track after loading a history draft and before saving it → confirmation returns 409 and leaves both tracks unchanged.
+- [ ] **OL-61 · Browser test** — Confirm a visited job from a live row through the normal UI → the same job remains in Opened Links as Applied and is in Ever Applied.
+- [ ] **OL-62 · Browser test** — Confirm from a detached event with missing metadata → the user supplies missing fields and actual submission date before saving and can reopen the resulting application.
 
-Before production release, prove: applied to interview/rejected/offer stays in lifetime view and export; first date is preserved across retries; a CSV source deletion does not erase history; manual submission creates no synthetic visit; full pagination/search/export remain consistent; foreign account access fails; unknown dates are never fabricated; backup and isolated restore retain facts. Run applicable PostgreSQL/SQLite backend tests, frontend build, Playwright E2E and staging checks. No production deployment without separate approval.
+## 6 · Prove coverage and release
 
-### Related roadmap and historical reference
+- [ ] **OL-63 · Browser test** — Exercise successful Job Links opens with a parameterized journey for one row, selected rows, Top 5 and Top 10 → every navigated and recorded URL appears on the next history load.
+- [ ] **OL-64 · Browser test** — Simulate a blocked popup → Dashboard explains the block and the blocked candidate has no visit.
+- [ ] **OL-65 · Browser test** — Simulate a rejected click POST before persistence → Dashboard reports an unsaved visit and the fresh history omits it.
+- [ ] **OL-66 · Browser test** — Exercise an invalid job URL → it gets no visit write or clickable history link.
+- [ ] **OL-67 · Browser test** — Sign into a second browser context as the same user after a reimport and reopen → one entry has the original first-open time after reload.
+- [ ] **OL-68 · Browser test** — Fail the first list GET then allow Retry → the error is distinguishable from both empty states and the list recovers.
+- [ ] **OL-69 · Browser test** — Exercise focus refresh on the already-open panel → a visit recorded elsewhere appears without changing tabs inside Applications.
+- [ ] **OL-70 · Release check** — Run the opened-history backend suite on disposable SQLite → record command, revision and passing count.
+- [ ] **OL-71 · Release check** — Run the same suite on disposable PostgreSQL → record matching expectations and passing count.
+- [ ] **OL-72 · Release check** — Measure the read at a realistic approved or synthetic account size on both engines → record distinct groups, input sizes, query count, latency, peak memory and query plans. Compare against the existing service budget or have the maintainer set one before accepting results.
+- [ ] **OL-73 · Guide** — Document the shipped eligibility and recovery rules beside ledger history → support can explain a missing deleted row, an unknown date and the difference between Saved, Opened and Applied.
+- [ ] **OL-74 · Release check** — Run `npm run build` from `frontend/` for the candidate revision → attach the successful production build result.
+- [ ] **OL-75 · Release check** — Run the existing Playwright CI suite with the opened-links spec included → attach passing results for the opened flow and existing Applications journeys.
+- [ ] **OL-76 · Release check** — Reconcile an approved, stable dataset independently of the endpoint. Enumerate expected owner/identity groups from raw evidence and compare keys with every API page → zero missing, extra or repeated keys. Record total, known-date, unknown-date, detached-source and duplicate-evidence group counts. Known plus unknown must equal total; detached and duplicate counts may overlap.
+- [ ] **OL-77 · Release check** — Smoke-test the authorized hosted candidate on the same revision → a recorded Job Links open is visible on the next load and confirming it preserves both views. Record the environment, revision and aggregate results.
+- [ ] **OL-78 · Release check** — Rehearse rollback on an authorized test instance → revert the UI first, then the additive read/API changes; verify the original ledger and stored visit/submission counts still match. Keep all historical records.
 
-- [Product requirements and complete AL-01 through AL-22 acceptance contract](docs/PRD_APPLICATION_LEDGER_V2.md)
-- [Original completed application-memory plan](docs/application-memory-plan.md)
-- [Broad existing project completion guide](jg.md)
-- [Current JobGrid engineering build guide](docs/JOBGRID_BUILD_GUIDE.md)
-- [Existing Chrome extension acceptance and release gates](extension/README.md)
-- [Prior large `development.md` snapshot before the November 14 reset](https://github.com/anmolsansi/CSV_Website/blob/20424e540c4dbe6479da237f8df77abf37fb76a6/development.md)
-
-**Backlog status:** 6/22 AL items (AL-07–AL-12) CI-verified and marked implemented in PR #207. AL-01–AL-06 have merged implementation in PR #205 but remain unchecked pending their separate hosted acceptance. AL-13–AL-22 are unimplemented. **No AL phase is certified as deployed or production-accepted.**
+**Release order.** Ship the compatible backend before the UI. Hold rollout for cross-owner results, incorrect groups or dates, unsafe confirmation, an unexplained reconciliation difference, or an unacceptable measured read cost. Use existing request metrics for list errors and latency. Keep job URLs, search text and user metadata out of release evidence. Passing local tests establishes local behavior. Hosted acceptance requires the deployed revision, the approved comparison and the hosted smoke result.
