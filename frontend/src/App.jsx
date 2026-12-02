@@ -5,6 +5,7 @@ import { sessionCheckProblem } from './api/authAvailability'
 import { API_AVAILABILITY_EVENT, logUiFeedback } from './api/diagnostics'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
+import CsvLinks from './pages/CsvLinks'
 import Archive from './pages/Archive'
 import Today from './pages/Today'
 import Applications from './pages/Applications'
@@ -112,6 +113,7 @@ function AuthenticatedApp({ user, onLogout, serviceIssue, onDismissServiceIssue,
             <ErrorBoundary>
               <Routes>
                 <Route path="/" element={<Dashboard user={user} onLogout={onLogout} />} />
+                <Route path="/csv-links" element={<CsvLinks key={user.id + ':' + user.email} user={user} />} />
                 <Route path="/archive" element={<Archive />} />
                 <Route path="/today" element={<Today />} />
                 <Route path="/applications" element={<Applications />} />

@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom'
 
 const TABS = [
   { to: '/', label: 'Job Links' },
+  { to: '/csv-links', label: 'CSV Links' },
   { to: '/archive', label: 'Archive' },
   { to: '/today', label: 'Today' },
   { to: '/applications?tab=applied', label: 'Applications' },
