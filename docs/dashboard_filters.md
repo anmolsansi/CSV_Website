@@ -1,6 +1,6 @@
 # Dashboard filters
 
-The Dashboard sends filter state to `GET /rows`. Filtering happens on the server before pagination, so the table, result count, and **Open top 5 unopened** all use the same filtered result.
+The Dashboard sends filter state to `GET /rows`. Filtering happens on the server before pagination, so the table, result count, and both **Open top 5 unopened** and **Open top 10 unopened** use the same filtered result.
 
 ## ATS group
 
@@ -38,15 +38,15 @@ The filters compose. For example, selecting:
 
 shows only USA-confirmed Ashby jobs, with at most one known-company row in the active sort order.
 
-## Open top 5 unopened
+## Open top 5 or top 10 unopened
 
-**Open top 5 unopened** does not reuse only the rows currently visible on the page. It requests the first five server-side matches with the current Dashboard sort and filters, plus `unopened_only=true` and `openable_only=true`.
+Choose **Open top 5 unopened** or **Open top 10 unopened** to open up to five or ten matching jobs. Both actions request page one from the server using the selected batch size, the current Dashboard sort and filters, plus `unopened_only=true` and `openable_only=true`. They do not limit the results to the current visible page.
 
-This means the same ATS, Unique company, Confirmed USA, search, location, sponsorship, and other active Dashboard filters constrain the five links that are opened.
+ATS, Unique company, Confirmed USA, search, country inclusion/exclusion, city, sponsorship and other active Dashboard filters constrain both actions. If fewer jobs match, only those jobs are opened. Unused tabs close, successfully opened jobs are recorded, and the next batch requests remaining unopened matches. Allow browser pop-ups for JobGrid. Both controls share the existing in-flight lock and stale-query protections. Neither action submits applications.
 
 ## Implementation boundaries
 
-- `frontend/src/pages/Dashboard.jsx` owns the controls and passes the active filter state to normal row loading and the top-five action.
+- `frontend/src/pages/Dashboard.jsx` owns the controls and passes the active filter state to normal row loading and both batch-opening actions.
 - `frontend/src/api/queryParams.js` maps `uniqueCompany` to `unique_company` and `confirmedUsa` to `confirmed_usa`.
 - `backend/app/routers/rows.py` exposes the two query parameters.
 - `backend/app/services/row_queries.py` is the shared server-side row filtering implementation.
@@ -55,7 +55,7 @@ No database migration or new dependency is required. Both filters use existing `
 
 ## Verification
 
-Focused backend coverage lives in `backend/tests/test_query_contracts.py`. Browser coverage for URL restoration, control state, and top-five forwarding lives in `frontend/tests/filter-export-parity.spec.ts`.
+Focused backend coverage lives in `backend/tests/test_query_contracts.py`. Browser coverage for URL restoration, control state, and batch-query forwarding lives in `frontend/tests/filter-export-parity.spec.ts`.
 
 ## Country and city
 
@@ -63,7 +63,7 @@ Country and City columns are stored as `location_country` and `location_city` (n
 
 Dashboard Country and City dropdowns are independent, composable filters. Values are case-insensitive whole tokens separated by semicolons. For example, Country = United States matches `United States` and `Canada; United States` but not a partial country name. The option menus split multi-location fields so each individual choice appears once.
 
-Use Group by → Country or City to group by the **full original field**. A job with multiple countries appears once under its combined label (for example, `Canada; United States`), and group totals reflect unique jobs rather than counting that job twice. Blank locations group as Unknown. Group counts, pagination, top-five actions, saved-view URLs, and filtered CSV/JSON exports share the same country/city filters.
+Use Group by → Country or City to group by the **full original field**. A job with multiple countries appears once under its combined label (for example, `Canada; United States`), and group totals reflect unique jobs rather than counting that job twice. Blank locations group as Unknown. Group counts, pagination, top-five and top-ten actions, saved-view URLs, and filtered CSV/JSON exports share the same country/city filters.
 
 Wire parameters: `location_country`, `location_city`, and `group_by=location_country|location_city`. Grouping is a dashboard display choice, not an exported CSV grouping operation.
 
@@ -83,6 +83,6 @@ Examples (URL encode the semicolon and spaces):
 
 New lists accept up to 250 tokens, 128 characters per trimmed token, and 4096 decoded characters. Invalid modes, repeated new query keys, malformed lists and conflicting legacy/new fields return 422 rather than falling back to all jobs. Saved-view creation and Today use shared validation. Backup/restore retains the saved filter dictionary. All and selected exports retain their explicit semantics.
 
-The server provides a country-filter capability marker for rows and filtered exports. The client rejects missing or incompatible markers for new queries, clears stale rows after failed requests, and prevents stale top-five and export actions. Deploy the compatible backend before the frontend; roll back the frontend first, and preserve or reject new saved-view filters safely. See [COUNTRY_FILTER_CONTRACT.md](COUNTRY_FILTER_CONTRACT.md).
+The server provides a country-filter capability marker for rows and filtered exports. The client rejects missing or incompatible markers for new queries, clears stale rows after failed requests, and prevents stale batch-opening and export actions. Deploy the compatible backend before the frontend; roll back the frontend first, and preserve or reject new saved-view filters safely. See [COUNTRY_FILTER_CONTRACT.md](COUNTRY_FILTER_CONTRACT.md).
 
 Regression coverage: backend/tests/test_country_filter_contract.py, test_country_filter_predicate.py, test_country_filter_request.py, test_country_city_filters.py, test_query_contracts.py, test_filtered_exports.py, test_today_api.py and test_backup_restore.py; frontend/unit country-filter tests and frontend/tests/filter-export-parity.spec.ts.
