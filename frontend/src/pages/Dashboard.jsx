@@ -535,20 +535,20 @@ export default function Dashboard() {
     await loadRows()
   }
 
-  const openBatch = async (selectedRows = null) => {
+  const openBatch = async (selectedRows = null, limit = 5) => {
     if (batchLock.current || loading || navigationBlockedRef.current || !settledQueryRef.current) return
     const requestId = requestSequenceRef.current
     batchLock.current = true
     setOpeningBatch(true)
     let tabs = []
     try {
-      tabs = reserveTabs(selectedRows ? selectedRows.length : 5)
+      tabs = reserveTabs(selectedRows ? selectedRows.length : limit)
       if (!tabs.length) {
         toast('Allow pop-ups for JobGrid in Chrome, then retry.', 'warning')
         return
       }
       const candidates = selectedRows || (await api.getRows({
-        ...sort, ...filters, unopenedOnly: true, openableOnly: true, page: 1, pageSize: 5,
+        ...sort, ...filters, unopenedOnly: true, openableOnly: true, page: 1, pageSize: limit,
       })).rows
       if (requestId !== requestSequenceRef.current || !settledQueryRef.current) {
         tabs.forEach(tab => { try { tab.close() } catch { /* Already closed. */ } })
@@ -574,7 +574,7 @@ export default function Dashboard() {
   const openSelected = () => {
     if (selectedRowIds.size) return openBatch(rows.filter((row) => selectedRowIds.has(row.id)))
   }
-  const openNext5 = () => openBatch()
+  const openNext5 = () => openBatch(null, 5)
 
   const toggleDensity = () => {
     const idx = DENSITY_OPTIONS.indexOf(density)
