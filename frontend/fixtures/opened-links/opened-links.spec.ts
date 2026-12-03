@@ -1,5 +1,6 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { posting, envelope } from '../../unit/fixtures/opened-links.mjs'
+import { API_AVAILABILITY_EVENT } from '../../src/api/diagnostics'
 import { capture, params } from './browser-fixture'
 
 test('OL-31/32/34: GET, initial loading, remount reads fresh page one', async ({ page }) => {
@@ -128,13 +129,76 @@ test('OL-36: filtered miss, positive total, first-page recovery', async ({ page 
   await expect(page.getByText(posting().url)).toBeVisible()
 })
 
-test('OL-35: shared client preserves 401 redirect and no automatic retry on 429', async ({ page }) => {
-  const mock = await capture(page)
-  await page.goto('/')
-  await mock.answer(0, { detail: 'Too many requests' }, 429)
-  await expect(page.getByRole('alert')).toContainText('temporarily limiting requests')
-  expect(mock.requests.length).toBe(1)
-  await page.getByRole('button', { name: 'Retry' }).click()
-  await mock.answer(1, { detail: 'Unauthorized' }, 401)
-  await expect(page).toHaveURL(/\/login$/)
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript((eventName) => {
+    const notices: unknown[] = []
+    Object.assign(window, { fixtureAvailabilityNotices: notices })
+    window.addEventListener(eventName, (event) => notices.push((event as CustomEvent).detail))
+  }, API_AVAILABILITY_EVENT)
 })
+
+const readNotices = (page: Page) => page.evaluate(() => Reflect.get(window, 'fixtureAvailabilityNotices'))
+
+test('IR-05: 429 carries Retry-After and only an explicit Retry sends a GET', async ({ page }) => {
+  const mock = await capture(page)
+  await page.clock.install()
+  await page.goto('/')
+  const original = params(await mock.at(0))
+  await mock.answer(0, { detail: 'Too many requests' }, 429, { 'Retry-After': '30' })
+  await mock.settled(0)
+  await expect(page.getByRole('alert')).toContainText('temporarily limiting requests')
+  expect(await readNotices(page)).toEqual([
+    { kind: 'unknown_throttle', message: expect.any(String), retryAfter: 30 },
+  ])
+  const retry = page.getByRole('button', { name: 'Retry' })
+  const document = page.locator('html')
+  await expect(retry).toBeEnabled()
+  await page.clock.runFor(29_000)
+  await expect(document).toHaveAttribute('data-fixture-reads', '1')
+  expect(mock.requests).toHaveLength(1)
+  await page.clock.runFor(6_000)
+  await expect(document).toHaveAttribute('data-fixture-reads', '1')
+  expect(mock.requests).toHaveLength(1)
+  await retry.click()
+  expect(params(await mock.at(1))).toEqual(original)
+  await mock.answer(1, envelope([posting()]))
+  await expect(page.getByText(posting().url)).toBeVisible()
+  expect(mock.requests).toHaveLength(2)
+})
+
+for (const { status, kind, retryAfter } of [
+  { status: 429, kind: 'unknown_throttle', retryAfter: 30 },
+  { status: 500, kind: 'server_failure', retryAfter: null },
+]) {
+  test(`IR-04: stale ${status} dispatches the shared notice without replacing the panel`, async ({ page }) => {
+    const mock = await capture(page)
+    await page.goto('/')
+    await mock.at(0)
+    await page.getByLabel('Fixture query').fill('Engineer')
+    await mock.answer(1, envelope([posting(18)]))
+    await expect(page.getByText(posting(18).url)).toBeVisible()
+    const headers = retryAfter ? { 'Retry-After': String(retryAfter) } : undefined
+    await mock.answer(0, { detail: 'Synthetic stale failure' }, status, headers)
+    await mock.settled(0)
+    expect(await readNotices(page)).toEqual([{ kind, message: expect.any(String), retryAfter }])
+    await expect(page.getByText(posting(18).url)).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  })
+}
+
+for (const state of ['current', 'stale']) {
+  test(`IR-04: a ${state} 401 triggers the shared login redirect`, async ({ page }) => {
+    const mock = await capture(page)
+    await page.route('**/login', route => route.fulfill({ contentType: 'text/html', body: '<h1>Fixture login</h1>' }))
+    await page.goto('/')
+    await mock.at(0)
+    if (state === 'stale') {
+      await page.getByLabel('Fixture query').fill('Engineer')
+      await mock.answer(1, envelope([posting(18)]))
+      await expect(page.getByText(posting(18).url)).toBeVisible()
+    }
+    await mock.answer(0, { detail: 'Unauthorized' }, 401)
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.getByRole('heading', { name: 'Fixture login' })).toBeVisible()
+  })
+}
