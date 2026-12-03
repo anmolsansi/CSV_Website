@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 import re
 from typing import Literal
@@ -140,6 +140,15 @@ class OpenedJobGroup:
     def job_key(self) -> str:
         return self.identity.job_key
 
+    @property
+    def first_opened_at(self) -> datetime | None:
+        """Minimum known instant in the lifecycle service\'s naive UTC convention."""
+        return min(
+            (_utc_naive(item.occurred_at) for item in self.evidence
+             if item.occurred_at is not None),
+            default=None,
+        )
+
 
 def group_evidence(
     evidence: Iterable[VisitEvidence], *, user_id: int,
@@ -170,3 +179,10 @@ def load_opened_groups(db: Session, *, user_id: int) -> list[OpenedJobGroup]:
          *load_csv_evidence(db, user_id=user_id)],
         user_id=user_id,
     )
+
+
+def _utc_naive(value: datetime) -> datetime:
+    # lifecycle._normalize_utc treats stored naive datetimes as UTC.
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
