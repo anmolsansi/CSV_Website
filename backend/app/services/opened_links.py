@@ -4,6 +4,7 @@ No application matching, API serialization or writes belong in this layer.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -128,3 +129,44 @@ def opened_job_identity(url: str) -> OpenedJobIdentity:
         else:
             return OpenedJobIdentity("canonical", canonical.canonical_url)
     return OpenedJobIdentity("exact", url)
+
+
+@dataclass(frozen=True)
+class OpenedJobGroup:
+    identity: OpenedJobIdentity
+    evidence: tuple[VisitEvidence, ...]
+
+    @property
+    def job_key(self) -> str:
+        return self.identity.job_key
+
+
+def group_evidence(
+    evidence: Iterable[VisitEvidence], *, user_id: int,
+) -> list[OpenedJobGroup]:
+    """Group one owner's evidence using full typed identity, never hash alone."""
+    grouped: dict[OpenedJobIdentity, list[VisitEvidence]] = {}
+    for item in evidence:
+        if item.user_id != user_id:
+            raise ValueError("Opened links evidence belongs to another owner")
+        identity = opened_job_identity(item.url)
+        grouped.setdefault(identity, []).append(item)
+    return [
+        OpenedJobGroup(identity, tuple(sorted(
+            items, key=lambda item: (
+                item.source, item.event_id or 0, item.csv_row_id or 0,
+            ),
+        )))
+        for identity, items in sorted(
+            grouped.items(), key=lambda entry: (entry[0].namespace, entry[0].url),
+        )
+    ]
+
+
+def load_opened_groups(db: Session, *, user_id: int) -> list[OpenedJobGroup]:
+    """Two owner-scoped projections, no ORM mutations or per-group queries."""
+    return group_evidence(
+        [*load_event_evidence(db, user_id=user_id),
+         *load_csv_evidence(db, user_id=user_id)],
+        user_id=user_id,
+    )
