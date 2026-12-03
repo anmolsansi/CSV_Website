@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, DEV]
 
 jobs:
   frontend:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
+          cache: ${{ github.base_ref != 'DEV' && 'npm' || '' }}
           cache-dependency-path: frontend/package-lock.json
 
       - run: npm ci
@@ -55,7 +55,7 @@ jobs:
           echo "EXT-46 Node contracts: tests=$TEST_COUNT failures=0 errors=0 skipped=0"
 
       - name: Upload extension Node test evidence
-        if: always()
+        if: always() && github.base_ref != 'DEV'
         uses: actions/upload-artifact@v4
         with:
           name: extension-node-contracts-${{ github.sha }}
@@ -105,13 +105,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
+          cache: ${{ github.base_ref != 'DEV' && 'npm' || '' }}
           cache-dependency-path: frontend/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ github.base_ref != 'DEV' && 'pip' || '' }}
           cache-dependency-path: backend/requirements.txt
 
       - name: Install backend dependencies
@@ -246,7 +246,7 @@ jobs:
         run: npx playwright test --project=chromium
 
       - name: Upload JG-023 browser release evidence
-        if: always()
+        if: always() && github.base_ref != 'DEV'
         uses: actions/upload-artifact@v4
         with:
           name: jg023-browser-release-evidence-${{ github.sha }}
@@ -274,7 +274,7 @@ jobs:
           fi
 
       - name: Upload E2E failure artifacts
-        if: failure()
+        if: failure() && github.base_ref != 'DEV'
         uses: actions/upload-artifact@v4
         with:
           name: playwright-failure-${{ github.sha }}
@@ -298,7 +298,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ github.base_ref != 'DEV' && 'pip' || '' }}
           cache-dependency-path: backend/requirements.txt
 
       - run: pip install -r requirements.txt
@@ -344,7 +344,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ github.base_ref != 'DEV' && 'pip' || '' }}
           cache-dependency-path: backend/requirements.txt
 
       - run: pip install -r requirements.txt
@@ -468,7 +468,7 @@ jobs:
           --label "PostgreSQL backend suite" --min-tests 1 --max-skips 0
 
       - name: Upload JG-023 backend release evidence
-        if: always()
+        if: always() && github.base_ref != 'DEV'
         uses: actions/upload-artifact@v4
         with:
           name: jg023-backend-release-evidence-${{ github.sha }}
@@ -485,13 +485,50 @@ jobs:
             backend/ci-artifacts/ext45-benchmark.txt
 
       - name: Upload backend failure artifacts
-        if: failure()
+        if: failure() && github.base_ref != 'DEV'
         uses: actions/upload-artifact@v4
         with:
           name: backend-failure-${{ github.sha }}
           if-no-files-found: ignore
           retention-days: 7
           path: backend/ci-artifacts/
+
+  opened-links-sqlite:
+    name: DEV SQLite and OL-01–06 contracts
+    if: github.event_name == 'pull_request' && github.base_ref == 'DEV'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: "sqlite:///:memory:"
+      TEST_AUTH: "true"
+      SECRET_KEY: jg-ol-ci-test-secret-not-production
+      FRONTEND_URL: http://localhost:5173
+      CORS_ORIGINS: http://localhost:5173
+      ENVIRONMENT: test
+      RUN_MAINTENANCE_JOBS: "false"
+      RUN_REMINDER_WORKER: "false"
+      REMINDER_EMAIL_DELIVERY_ENABLED: "false"
+      JOB_URL_CHECKS_ENABLED: "false"
+      SMTP_HOST: ""
+      DOCUMENT_STORAGE_DIR: /tmp/jobgrid-private-documents
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt
+      - name: Run OL foundation tests with actual repository fixtures
+        run: python -m pytest tests/test_opened_links_foundation.py tests/test_opened_links_identity_boundary.py -v --tb=short
+      - name: Verify approved conservative identity against actual browser classifier
+        run: PYTHONPATH=. python tests/test_opened_links_identity_boundary.py
+      - name: Run applicable full SQLite regression suite
+        run: python -m pytest tests/ -m "not postgresql" -v --tb=short
 
   pilot-package:
     name: Inactive pilot artifact (never published)
@@ -513,6 +550,7 @@ jobs:
           unzip -t jobgrid-pilot-v*.zip
 
       - name: Keep versioned artifact for reviewed, offline pilot only
+        if: github.base_ref != 'DEV'
         uses: actions/upload-artifact@v4
         with:
           name: jobgrid-inactive-pilot-${{ github.sha }}
