@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
+from typing import Literal
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -58,3 +60,18 @@ def load_csv_evidence(db: Session, *, user_id: int) -> list[VisitEvidence]:
                       title=title, company=company)
         for owner, url, occurred_at, row_id, title, company in rows
     ]
+
+
+@dataclass(frozen=True)
+class OpenedJobIdentity:
+    namespace: Literal["exact", "canonical"]
+    url: str
+
+    @property
+    def job_key(self) -> str:
+        return f"{self.namespace}-{sha256(self.url.encode('utf-8')).hexdigest()}"
+
+
+def opened_job_identity(url: str) -> OpenedJobIdentity:
+    """Identity equality retains the full namespace and original URL."""
+    return OpenedJobIdentity("exact", url)
