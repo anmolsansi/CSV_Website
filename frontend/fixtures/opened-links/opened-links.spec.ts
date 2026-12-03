@@ -1,20 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { posting, envelope } from '../../unit/fixtures/opened-links.mjs'
-
-const endpoint = /\/api\/crm\/opened-links(?:\?|$)/
-async function capture(page) {
-  const requests = []
-  await page.route(endpoint, route => { requests.push(route) })
-  const at = async (index) => {
-    await expect.poll(() => requests.length).toBeGreaterThan(index)
-    return requests[index]
-  }
-  const answer = async (index, body, status = 200) => (await at(index)).fulfill({ status, json: body })
-  return { requests, at, answer }
-}
-function params(route) {
-  return Object.fromEntries(new URL(route.request().url()).searchParams)
-}
+import { capture, params } from './browser-fixture'
 
 test('OL-31/32/34: GET, initial loading, remount reads fresh page one', async ({ page }) => {
   const mock = await capture(page)
@@ -35,39 +21,61 @@ test('OL-31/32/34: GET, initial loading, remount reads fresh page one', async ({
   await expect(page.getByRole('status')).toHaveCount(0)
 })
 
-test('OL-33: newer result survives late success, late failure and unmount', async ({ page }) => {
+test('OL-33: same-query ABA ignores a late success', async ({ page }) => {
   const mock = await capture(page)
   await page.goto('/')
   await mock.answer(0, envelope())
   await expect(page.getByText('No opened links yet.')).toBeVisible()
-  await page.getByLabel('Fixture query').fill('old')
-  expect(params(await mock.at(1)).q).toBe('old')
-  await page.getByLabel('Fixture query').fill('new')
-  expect(params(await mock.at(2)).q).toBe('new')
-  await mock.answer(2, envelope([posting(18)]))
+  await page.getByLabel('Fixture query').fill('Engineer')
+  const original = params(await mock.at(1))
+  expect(original.q).toBe('Engineer')
+  await page.getByLabel('Fixture query').fill('Designer')
+  expect(params(await mock.at(2)).q).toBe('Designer')
+  await page.getByLabel('Fixture query').fill('Engineer')
+  expect(params(await mock.at(3))).toEqual(original)
+  await mock.answer(3, envelope([posting(18)]))
   await expect(page.getByText(posting(18).url)).toBeVisible()
   await mock.answer(1, envelope([posting(17)]))
+  await mock.settled(1)
   await expect(page.getByText(posting(18).url)).toBeVisible()
   await expect(page.getByText(posting(17).url)).toHaveCount(0)
+  await mock.answer(2, envelope())
+  await mock.settled(2)
+})
 
-  await page.getByLabel('Fixture query').fill('old-failure')
-  await mock.at(3)
-  await page.getByLabel('Fixture query').fill('new-pending')
-  await mock.at(4)
-  await mock.answer(3, { detail: 'Synthetic error' }, 500)
+test('OL-33/34: same-query ABA ignores a late failure while the current read is pending', async ({ page }) => {
+  const mock = await capture(page)
+  await page.goto('/')
+  const original = params(await mock.at(0))
+  await page.getByLabel('Fixture query').fill('Engineer')
+  await mock.answer(1, envelope([posting(18)]))
+  await expect(page.getByText(posting(18).url)).toBeVisible()
+  await page.getByLabel('Fixture query').fill('')
+  expect(params(await mock.at(2))).toEqual(original)
+
+  await mock.answer(0, { detail: 'Synthetic error' }, 500)
+  await mock.settled(0)
   await expect(page.getByRole('status')).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await mock.answer(4, envelope([posting(19)]))
+  await expect(page.getByText(/No opened links yet|No matching opened links/)).toHaveCount(0)
+  await mock.answer(2, envelope([posting(19)]))
   await expect(page.getByText(posting(19).url)).toBeVisible()
+})
 
-  await page.getByLabel('Fixture query').fill('unmount')
-  await mock.at(5)
+test('OL-33: remount result survives a response from the unmounted panel', async ({ page }) => {
+  const mock = await capture(page)
+  await page.goto('/')
+  const original = params(await mock.at(0))
   await page.getByRole('button', { name: 'Unmount panel' }).click()
-  await mock.answer(5, envelope([posting(17)]))
   await expect(page.getByRole('region', { name: 'Opened Links' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Mount panel' }).click()
-  await mock.answer(6, envelope([posting(18)]))
+  expect(params(await mock.at(1))).toEqual(original)
+  await mock.answer(1, envelope([posting(18)]))
   await expect(page.getByText(posting(18).url)).toBeVisible()
+  await mock.answer(0, envelope([posting(17)]))
+  await mock.settled(0)
+  await expect(page.getByText(posting(18).url)).toBeVisible()
+  await expect(page.getByText(posting(17).url)).toHaveCount(0)
 })
 
 test('OL-35: 500 and network failure, Retry keeps Engineer and page 2', async ({ page }) => {
