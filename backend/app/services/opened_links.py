@@ -93,7 +93,15 @@ _SECRET_KEYS = frozenset({
 
 
 def is_recognized_detail_url(url: str) -> bool:
-    if not url or url != url.strip() or len(url.encode("utf-16-le")) // 2 > 2048:
+    # ECMAScript trim includes BOM (U+FEFF), unlike Python str.strip().
+    # Reject the union of both whitespace boundaries, and never canonicalize
+    # malformed Unicode that the stored UTF-8 identity cannot represent.
+    if not isinstance(url, str) or not url or url != url.strip().strip("\ufeff"):
+        return False
+    try:
+        if len(url.encode("utf-16-le")) // 2 > 2048:
+            return False
+    except UnicodeError:
         return False
     if re.search(r"[\x00-\x1f\x7f]", url) or "\\" in url:
         return False
