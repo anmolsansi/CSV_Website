@@ -120,11 +120,15 @@ def test_ol_04_unsupported_urls_remain_exact(url):
 
 def test_ol_05_a_combined_read(db_session):
     owner, foreign = _owner(db_session), _owner(db_session)
-    first = _row(db_session, owner, U17, clicked=True, at=T2)
-    second = _row(db_session, owner, U17, clicked=True, at=T1, archived=True)
-    visit = _event(db_session, owner, U17, at=T1)
-    _row(db_session, foreign, U17, clicked=True, at=T1 - timedelta(days=1))
+    # The real schema enforces unique (user_id, url). Distinct stored
+    # tracking variants can coexist, whereas identical URLs cannot.
+    first = _row(db_session, owner, GH, clicked=True, at=T2)
+    second = _row(db_session, owner, GH + "?utm_source=reimport", clicked=True, at=T1, archived=True)
+    visit = _event(db_session, owner, GH, at=T1)
+    _row(db_session, foreign, GH, clicked=True, at=T1 - timedelta(days=1))
     db_session.flush()
+    # An unrelated unflushed ORM mutation must not be flushed by the read.
+    pending = _row(db_session, owner, U19, clicked=True, at=T2)
     statements = []
 
     def capture(conn, cursor, statement, parameters, context, executemany):
@@ -138,11 +142,51 @@ def test_ol_05_a_combined_read(db_session):
         event.remove(connection, "before_cursor_execute", capture)
     assert len(statements) == 2
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in statements)
+    assert pending in db_session.new
     assert len(groups) == 1
     assert len(groups[0].evidence) == 3
     assert {item.csv_row_id for item in groups[0].evidence if item.source == "csv_row"} == {first.id, second.id}
     assert {item.event_id for item in groups[0].evidence if item.event_id is not None} == {visit.id}
     assert groups[0].first_opened_at == T1
+
+
+def test_ol_05_exact_reimport_after_source_deletion(db_session):
+    owner = _owner(db_session)
+    original = _row(db_session, owner, U17, clicked=True, at=T1)
+    db_session.flush()
+    visit = _event(db_session, owner, U17, at=T1)
+    visit.csv_row_id = original.id
+    db_session.flush()
+    event_id = visit.id
+
+    # Retained visit evidence survives deletion through ON DELETE SET NULL.
+    db_session.delete(original)
+    db_session.flush()
+    reimported = _row(db_session, owner, U17, clicked=True, at=T2)
+    db_session.flush()
+    groups = load_opened_groups(db_session, user_id=owner)
+    assert len(groups) == 1
+    group = groups[0]
+    assert group.identity.namespace == "exact"
+    assert group.identity.url == U17
+    assert group.first_opened_at == T1
+    assert len(group.evidence) == 2
+    assert {(item.event_id, item.csv_row_id) for item in group.evidence} == {
+        (event_id, None), (None, reimported.id),
+    }
+
+
+def test_ol_05_synthetic_exact_reimport_grouping():
+    evidence = [
+        VisitEvidence(1, U17, T2, "csv_row", csv_row_id=11),
+        VisitEvidence(1, U17, T1, "row_click", event_id=17, csv_row_id=11),
+        VisitEvidence(1, U17, T1, "csv_row", csv_row_id=31),
+    ]
+    groups = group_evidence(evidence, user_id=1)
+    assert len(groups) == 1
+    assert len(groups[0].evidence) == 3
+    assert groups[0].first_opened_at == T1
+    assert groups == group_evidence(reversed(evidence), user_id=1)
 
 
 def test_ol_05_identity_grouping_and_owner_guard():
