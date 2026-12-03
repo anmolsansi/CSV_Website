@@ -1,5 +1,13 @@
 # JobGrid Build Guide
 
+## Opened Links evidence foundation (OL-01–06, review candidate)
+
+`backend/app/services/opened_links.py` is an internal, owner-scoped read service. `load_opened_groups(db, user_id=owner_id)` loads two projections: first-visited lifecycle events from row_click or legacy_backfill (including null CSV references), and CSV rows with clicked=true OR a known clicked_at, including archived imports. Both use no-autoflush reads. The service does not write, load tracks, call external URLs or add a migration. The caller must supply the authenticated owner ID; no public endpoint is introduced here.
+
+`opened_job_identity(url)` uses the original URL for unsupported/ambiguous inputs. For recognized HTTPS Greenhouse/Lever detail URLs it reuses the existing canonicalizer, preserving meaningful path and query identity. The internal key is the full typed URL; public keys are exact-/canonical- plus SHA-256 of the corresponding UTF-8 URL. Raw authority/path repair cases are deliberately exact rather than broadening browser URL parsing; this stricter boundary needs reviewer acceptance. `group_evidence` rejects mixed owners, retains immutable evidence with source IDs and labels, and reduces known timestamps to the earliest naive UTC instant; all-null groups stay null. There is no truncation, pagination, application matching, export or UI in this slice.
+
+Focused validation from backend/ using a disposable database: `DATABASE_URL=sqlite:///:memory: ENVIRONMENT=test TEST_AUTH=true RUN_MAINTENANCE_JOBS=false RUN_REMINDER_WORKER=false REMINDER_EMAIL_DELIVERY_ENABLED=false JOB_URL_CHECKS_ENABLED=false python -m pytest tests/test_opened_links_foundation.py -q`. Use the existing isolated PostgreSQL CI setup for the second engine; never use a hosted or personal DB. The local reduced SQLite harness passed 15 checks against a byte-verified service copy with minimal model definitions and a reproduced canonicalizer. The byte-verified extension classifier agreed on 18 representative cases. Full repository focused tests, regressions, PostgreSQL, CI and independent acceptance remain pending (#228). Existing CI only targets main/master. OL-07 onward and M1 acceptance remain out of scope.
+
 > **Application Ledger Phase 2 (2026-11-14, implementation branch):** [UI and verification guide](AL_PHASE2_UI_GUIDE.md) explains the Ever Applied, All Tracked, and due follow-up tabs; historical vs current-stage summary metrics; URL, saved-view and export contracts; and how to run tests. This is not hosted release evidence.\n\n
 This guide describes behavior implemented in the repository. It is not a copy of the future roadmap.
 
