@@ -7,9 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from ..models import JobLifecycleEvent
+from ..models import CsvRow, JobLifecycleEvent
 
 
 @dataclass(frozen=True)
@@ -40,3 +41,20 @@ def load_event_evidence(db: Session, *, user_id: int) -> list[VisitEvidence]:
             JobLifecycleEvent.source.in_(("row_click", "legacy_backfill")),
         ).all()
     return [VisitEvidence(*row) for row in rows]
+
+
+def load_csv_evidence(db: Session, *, user_id: int) -> list[VisitEvidence]:
+    """Read eligible CSV evidence across all imports, including archives."""
+    with db.no_autoflush:
+        rows = db.query(
+            CsvRow.user_id, CsvRow.url, CsvRow.clicked_at, CsvRow.id,
+            CsvRow.title, CsvRow.company_guess,
+        ).filter(
+            CsvRow.user_id == user_id,
+            or_(CsvRow.clicked.is_(True), CsvRow.clicked_at.isnot(None)),
+        ).all()
+    return [
+        VisitEvidence(owner, url, occurred_at, "csv_row", csv_row_id=row_id,
+                      title=title, company=company)
+        for owner, url, occurred_at, row_id, title, company in rows
+    ]
