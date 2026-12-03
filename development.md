@@ -1,5 +1,9 @@
 # JobGrid development handbook
 
+## OL-01–06 implementation candidate (December 3, 2026)
+
+Scope authorized for OL-01–06 only, base `DEV` at `601c6eea60a6f6e32e43a98fd001d56ac1e6f120`. Tracking: [#228](https://github.com/anmolsansi/CSV_Website/issues/228). Candidate branch `feat/ol-01-06-opened-links-foundation` adds the owner-scoped projections, exact/canonical identity, grouping and earliest known UTC time. All six ticket implementations are proposed for review, not accepted. Focused repository test cases are committed; full repository execution and PostgreSQL evidence remain pending. Reduced isolated SQLite harness: 15 passing checks; 18 representative eligibility vectors agree with the existing extension classifier. No hosted or production work. Reviewer acceptance, full regression and remaining identity-boundary review must precede release of dependent work; no later ticket or milestone is marked complete.
+
 ## 1. Start here
 
 **Review draft · December 3, 2026**
