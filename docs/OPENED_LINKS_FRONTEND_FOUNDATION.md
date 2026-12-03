@@ -1,6 +1,6 @@
 # Opened Links frontend foundation (OL-31–36)
 
-**Status:** implementation candidate; independent review and full React/Vite browser acceptance pending. Owner-approved fixture scope and dispatch recorded in [#229](https://github.com/anmolsansi/CSV_Website/issues/229). Base DEV `601c6eea60a6f6e32e43a98fd001d56ac1e6f120`. Intern A's backend foundation is independent (#228 / PR #230).
+**Status:** corrective candidate pending independent acceptance. Owner-approved fixture scope and dispatch are recorded in [#229](https://github.com/anmolsansi/CSV_Website/issues/229). The corrective branch integrates DEV `cb00245bb616b4b4c4aac0263d1be1b7a903b003`. The synthetic acceptance suite runs without Intern A's backend.
 
 ## Contract and scope
 
@@ -22,15 +22,30 @@ node --test unit/opened-links.test.mjs
 node --test unit/*.test.mjs
 npm run build
 npx playwright install chromium
-npx playwright test -c playwright.opened-links.config.ts
+PLAYWRIGHT_JUNIT_OUTPUT_FILE=opened-links-fixture.xml \
+  npx playwright test -c playwright.opened-links.config.ts --reporter=list,junit
+python3 ../scripts/verify_junit.py opened-links-fixture.xml \
+  --label "Opened Links fixture acceptance" --min-tests 12 --max-skips 0
 ```
 
-The dedicated Playwright config builds a separate Vite entry under fixtures/opened-links and previews it on loopback port 5183. It overrides VITE_API_URL to /api and intercepts the read endpoint with synthetic responses. It does not use backend credentials or the normal route. The fixture controls are test-only; the main production Vite build does not use this entry. The dist directory is ignored by the existing .gitignore. No paid service or hosted database is required.
+Set `VITE_API_URL=/api` and `VITE_ENABLE_DEV_LOGIN=false` for the production-build check. The fixture config sets `VITE_API_URL=/api` for its own servers. It serves the isolated fixture on loopback port 5183 through Vite build and preview, and on 5184 through Vite development mode for React Strict Mode. Playwright intercepts the GET with synthetic responses. To check production bundle isolation, search `frontend/dist` for the fixture-only markers `Fixture query`, `fixture:read-settled`, `reads-settled`, and `panel-effects`. The search should return zero matches. The authenticated client wrapper remains part of the application bundle.
 
-## Evidence and review boundary (2026-12-03)
+## Independent review findings
 
-Node 22.16.0 in a reduced local directory: all 10 tests in unit/opened-links.test.mjs passed (zero failures/skips). The four participating source/fixture/test blobs were copied from the candidate and verified via git hash-object against the GitHub blob SHAs: wire helper fc5d96235cd72f66a33376bb4ac8296f9ce6c9ae; lifecycle b0ae212ab7e461c98fce63aabace9be6a2ec552b; fixture de6928f5dc167aedad37aa6fd66b87e7d6ae8081; tests 092f3231e9dee8fb0573e5efa84107a8cdb79f7a.
+| Finding | Corrective evidence or disposition |
+| --- | --- |
+| IR-01 | Real React development Strict Mode observes setup, cleanup and setup on each mount. Exactly one GET reaches the synthetic route per mount. The old read settles after remount while the new panel stays pending. |
+| IR-02 | A fixture-only marker commits after Axios settlement and any ensuing panel state update. Preview tests wait for it before asserting newer data or pending state after stale success, stale failure, and unmount/remount. The same-query A → B → A cases exercise distinct generations with identical query keys. |
+| IR-03 | The dedicated DEV pull request workflow runs both Chromium projects on a standard public-repository Linux runner without secrets or backend setup. It records source, base and tested merge SHAs, runs both unit suites, checks the build for fixture markers and requires both projects to appear in the 12-or-more-case JUnit report with zero skips. |
+| IR-04 | After a newer result renders, stale 429 and 500 responses still dispatch shared availability notices while the panel retains the newer result. Both current and stale 401 responses redirect to login. Architect approval is required for any proposal to cancel obsolete transport or alter shared interceptor behavior before route integration. |
+| IR-05 | A 429 with `Retry-After: 30` reports 30 seconds through the existing availability event. The controlled browser clock crosses that window with no extra client read or GET. The Retry button is immediately enabled and a manual click sends the same query. Enforcing a cooldown would require an architect-approved recovery policy. |
 
-The local environment cannot resolve github.com or registry.npmjs.org, so the complete checkout, Node 20, npm ci, Vite production build, React 18/browser specs and existing full regression suite were not run. The five browser scenarios are committed but not claimed as passing. The production build and browser verification are required before acceptance, including real React effect cleanup/Strict Mode behavior and actual Axios transport/redirects. Standard CI targets main/master; DEV PR checks must be verified separately. Independent reviewer acceptance is pending and not fabricated.
+## Corrective validation (2026-12-03)
+
+In a disposable repository snapshot, Node 20.20.0 and npm 10.8.2 installed the locked packages from the local npm cache. The focused suite passed 10/10, the full frontend unit regression passed 60/60, and Playwright 1.61.0 with Chromium 149.0.7827.55 passed 12/12 cases (11 preview, one development Strict Mode). JUnit reported zero failures, errors and skips. The production Vite build passed with the same over-500 kB chunk warning observed on DEV. The fixture marker search returned zero matches.
+
+In separate disposable mutation runs, removing stale success and failure publication guards failed both same-query ABA tests. Removing the guard before request dispatch failed the development Strict Mode test.
+
+See [PR #231](https://github.com/anmolsansi/CSV_Website/pull/231) for the pinned corrective head, hosted CI outcome and independent acceptance handoff. Product route integration, the later tickets and independent acceptance have separate gates.
 
 Rollback: revert this feature slice's commits or discard the unmerged branch. No schema, data, endpoint, production deployment or provider changes. The canonical roadmap checkboxes remain unchanged until acceptance.
