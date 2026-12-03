@@ -7,12 +7,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+import re
 from typing import Literal
+from urllib.parse import parse_qsl, urlsplit
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..models import CsvRow, JobLifecycleEvent
+from .job_identity import JobIdentityError, canonicalize_job_url
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,56 @@ class OpenedJobIdentity:
         return f"{self.namespace}-{sha256(self.url.encode('utf-8')).hexdigest()}"
 
 
+# Mirror extension/site-rules.js for unambiguous stored HTTPS detail URLs.
+# Do not broaden identity via WHATWG path or authority repairs: if the raw
+# URL requires such repairs, preserve it exactly instead.
+_GREENHOUSE_PATH = re.compile(r"/[A-Za-z0-9][A-Za-z0-9_-]*/jobs/[A-Za-z0-9][A-Za-z0-9_-]*")
+_LEVER_PATH = re.compile(r"/[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9_-]*")
+_ATS_PATHS = {
+    "boards.greenhouse.io": _GREENHOUSE_PATH,
+    "job-boards.greenhouse.io": _GREENHOUSE_PATH,
+    "jobs.lever.co": _LEVER_PATH,
+}
+_SECRET_KEYS = frozenset({
+    "token", "access_token", "auth", "authorization", "code", "password",
+    "session", "session_token",
+})
+
+
+def is_recognized_detail_url(url: str) -> bool:
+    if not url or url != url.strip() or len(url.encode("utf-16-le")) // 2 > 2048:
+        return False
+    if re.search(r"[\x00-\x1f\x7f]", url) or "\\" in url:
+        return False
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        if parsed.scheme != "https" or host not in _ATS_PATHS:
+            return False
+        if parsed.username is not None or parsed.password is not None:
+            return False
+        if parsed.port not in (None, 443):
+            return False
+        # Reject encoded/ambiguous authority rather than repair it.
+        if not re.fullmatch(re.escape(host) + r"(?::[0-9]*)?", parsed.netloc, re.IGNORECASE | re.ASCII):
+            return False
+        if not _ATS_PATHS[host].fullmatch(parsed.path):
+            return False
+        return not any(
+            key.lower() in _SECRET_KEYS
+            for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
+        )
+    except (ValueError, UnicodeError):
+        return False
+
+
 def opened_job_identity(url: str) -> OpenedJobIdentity:
-    """Identity equality retains the full namespace and original URL."""
+    """Canonicalize only recognized posting details; otherwise retain exact URL."""
+    if is_recognized_detail_url(url):
+        try:
+            canonical = canonicalize_job_url(url)
+        except JobIdentityError:
+            pass
+        else:
+            return OpenedJobIdentity("canonical", canonical.canonical_url)
     return OpenedJobIdentity("exact", url)
