@@ -1,0 +1,65 @@
+name: Opened Links fixture acceptance
+
+on:
+  pull_request:
+    branches: [DEV]
+    paths:
+      - frontend/**
+      - .github/workflows/opened-links-fixture.yml
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    # Standard GitHub-hosted runners are free for public repositories.
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VITE_API_URL: /api
+      VITE_ENABLE_DEV_LOGIN: "false"
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Record candidate and toolchain
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          echo "source_sha=$SOURCE_SHA"
+          echo "base_sha=$BASE_SHA"
+          echo "tested_sha=$(git rev-parse HEAD)"
+          node --version
+          npm --version
+          sha256sum package-lock.json
+
+      - run: npm ci
+      - run: node --test unit/opened-links.test.mjs
+      - run: node --test unit/*.test.mjs
+      - run: npm run build
+      - name: Verify fixture isolation from the production bundle
+        run: |
+          test -s dist/index.html
+          if grep -R -l -E 'Fixture query|fixture:read-settled|reads-settled|panel-effects' dist; then
+            echo "Found Opened Links fixture code in the production bundle."
+            exit 1
+          fi
+
+      - run: npx playwright install --with-deps chromium
+      - name: Run both Chromium fixture projects
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: opened-links-fixture.xml
+        run: |
+          npx playwright --version
+          npx playwright test -c playwright.opened-links.config.ts --reporter=line,junit
+          python3 ../scripts/verify_junit.py opened-links-fixture.xml \
+            --label "Opened Links fixture preview and development Strict Mode" --min-tests 12 --max-skips 0
+          grep -q 'hostname="fixture-preview"' opened-links-fixture.xml
+          grep -q 'hostname="fixture-strict-mode"' opened-links-fixture.xml
