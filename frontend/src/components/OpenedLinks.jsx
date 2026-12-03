@@ -20,6 +20,7 @@ export default function OpenedLinks({ query = DEFAULT_QUERY }) {
   return (
     <section aria-label="Opened Links">
       <h2>Opened Links</h2>
+      {(!current || current.status === 'pending') && <p role="status">Loading opened links…</p>}
       {result?.items?.length > 0 && (
         <ul>
           {result.items.map(item => (
