@@ -42,9 +42,12 @@ test('OL-32-A: each lifecycle reads current page one, no persistent cache', asyn
 test('OL-33-A: immutable query and late successful response are isolated', async () => {
   const old = deferred(), fresh = deferred(), states = []
   const mutable = { ...query, q: 'old' }
-  const first = beginOpenedLinksRead(q => { assert.equal(q.q, 'old'); assert.ok(Object.isFrozen(q)); return old.promise }, mutable, s => states.push(s))
+  let observed
+  const first = beginOpenedLinksRead(q => { observed = q; return old.promise }, mutable, s => states.push(s))
   mutable.q = 'changed'
   await tick()
+  assert.equal(observed.q, 'old')
+  assert.ok(Object.isFrozen(observed))
   first.cancel()
   const second = beginOpenedLinksRead(() => fresh.promise, { ...query, q: 'new' }, s => states.push(s))
   await tick()
