@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
+import { classifyRequestFailure } from '../api/authAvailability'
 import { beginOpenedLinksRead } from './openedLinksRead'
 
 const DEFAULT_QUERY = Object.freeze({ q: '', application_state: 'all', page: 1, page_size: 50 })
@@ -7,7 +8,8 @@ const DEFAULT_QUERY = Object.freeze({ q: '', application_state: 'all', page: 1, 
 export default function OpenedLinks({ query = DEFAULT_QUERY }) {
   const { q = '', application_state = 'all', page = 1, page_size = 50 } = query
   const [state, setState] = useState(null)
-  const requestKey = JSON.stringify([q, application_state, page, page_size])
+  const [attempt, setAttempt] = useState(0)
+  const requestKey = JSON.stringify([q, application_state, page, page_size, attempt])
   const current = state?.key === requestKey ? state : null
   const result = current?.status === 'success' ? current.result : null
 
@@ -21,6 +23,12 @@ export default function OpenedLinks({ query = DEFAULT_QUERY }) {
     <section aria-label="Opened Links">
       <h2>Opened Links</h2>
       {(!current || current.status === 'pending') && <p role="status">Loading opened links…</p>}
+      {current?.status === 'error' && (
+        <div>
+          <p role="alert">{classifyRequestFailure(current.error)?.message || 'Could not load opened links. Please retry.'}</p>
+          <button type="button" onClick={() => setAttempt(value => value + 1)}>Retry</button>
+        </div>
+      )}
       {result?.items?.length > 0 && (
         <ul>
           {result.items.map(item => (
