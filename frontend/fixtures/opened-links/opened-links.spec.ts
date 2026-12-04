@@ -105,6 +105,38 @@ test('OL-35: 500 and network failure, Retry keeps Engineer and page 2', async ({
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
+test('IR-02: Retry stays authoritative as obsolete reads settle during and after it', async ({ page }) => {
+  const mock = await capture(page)
+  await page.goto('/')
+  const initial = params(await mock.at(0))
+  const query = page.getByLabel('Fixture query')
+  await query.fill('Engineer')
+  expect(params(await mock.at(1)).q).toBe('Engineer')
+  await query.fill('')
+  expect(params(await mock.at(2))).toEqual(initial)
+  await mock.answer(2, { detail: 'Synthetic failure triggering Retry' }, 500)
+  await mock.settled(2)
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByRole('button', { name: 'Retry' }).click()
+  expect(params(await mock.at(3))).toEqual(initial)
+
+  await mock.answer(1, envelope([posting(17)]))
+  await mock.settled(1)
+  await expect(page.getByRole('status')).toHaveText('Loading opened links…')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByText(posting(17).url)).toHaveCount(0)
+  await mock.answer(3, envelope([posting(18)]))
+  await mock.settled(3)
+  await expect(page.getByText(posting(18).url)).toBeVisible()
+
+  await mock.answer(0, { detail: 'Synthetic obsolete failure' }, 500)
+  await mock.settled(0)
+  await expect(page.getByText(posting(18).url)).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveCount(0)
+  expect(mock.requests).toHaveLength(4)
+})
+
 test('OL-36: filtered miss, positive total, first-page recovery', async ({ page }) => {
   const mock = await capture(page)
   await page.goto('/')
