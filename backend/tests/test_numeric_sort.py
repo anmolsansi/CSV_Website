@@ -204,7 +204,7 @@ def test_equal_numeric_values_tie_by_descending_id():
 
 @pytest.mark.parametrize(
     "field",
-    ["page_number", "posted_age_days", "jd_text_length", "resume_match_score"],
+    ["page_number", "posted_age_days", "jd_text_length", "resume_match_score", "resume_score"],
 )
 def test_each_numeric_csv_field_sorts_with_shared_contract(field):
     engine, db = _sqlite_session()

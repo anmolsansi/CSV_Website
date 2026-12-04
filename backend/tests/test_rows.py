@@ -236,3 +236,45 @@ class TestRowGrouping:
         assert response.json()["group_by"] is None
         assert response.json()["group_counts"] == {}
 
+
+def test_company_resume_score_order_across_api_pages(client):
+    login = client.post("/auth/dev-login", json={"email": "company-group-api@jobgrid.test"})
+    assert login.status_code == 200
+    content = (
+        "url,title,company_guess,resume_score,ats_group\n"
+        "https://group-order.example/g1,Google best,Google,98,ashby\n"
+        "https://group-order.example/g2,Google second,Google,80,ashby\n"
+        "https://group-order.example/g3,Google third,Google,30,ashby\n"
+        "https://group-order.example/a1,Apple best,Apple,92,ashby\n"
+        "https://group-order.example/a2,Apple other,Apple,99,lever\n"
+        "https://group-order.example/z1,Zebra best,Zebra,100,ashby\n"
+    )
+    uploaded = client.post(
+        "/upload", files={"file": ("group-order.csv", content.encode(), "text/csv")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["inserted"] == 6
+    params = dict(group_by="company_guess", sort_by="resume_score",
+                  sort_dir="desc", ats_group="ashby", page_size=2)
+    expected = [
+        (["Zebra best", "Google best"], {"zebra": 1, "google": 3}),
+        (["Google second", "Google third"], {"google": 3}),
+        (["Apple best"], {"apple": 1}),
+    ]
+    for page, (titles, counts) in enumerate(expected, start=1):
+        response = client.get("/rows", params={**params, "page": page})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["total_count"] == 5
+        assert data["group_counts"] == counts
+        assert [row["data"]["title"] for row in data["rows"]] == titles
+        assert data["has_next"] == (page < 3)
+    # The ungrouped view still ranks individual jobs rather than companies.
+    ungrouped = client.get("/rows", params={
+        key: value for key, value in {**params, "page_size": 10}.items()
+        if key != "group_by"
+    })
+    assert ungrouped.status_code == 200, ungrouped.text
+    assert [row["data"]["title"] for row in ungrouped.json()["rows"]] == [
+        "Zebra best", "Google best", "Apple best", "Google second", "Google third",
+    ]

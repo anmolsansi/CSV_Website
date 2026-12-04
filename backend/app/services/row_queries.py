@@ -80,6 +80,7 @@ ROW_NUMERIC_SORT_COLUMNS = frozenset({
     "posted_age_days",
     "jd_text_length",
     "resume_match_score",
+    "resume_score",
 })
 
 
@@ -261,8 +262,23 @@ def order_row_query(
     sort_column = resolver(params.sort_by)
     order_func = asc if params.sort_dir == "asc" else desc
     if params.group_by:
+        group_key = row_group_expression(params.group_by)
+        if params.group_by == "company_guess" and params.sort_by in (
+            "resume_score", "resume_match_score",
+        ):
+            # Window aggregates see only the already-filtered account rows,
+            # before LIMIT/OFFSET. The group key breaks score ties and keeps
+            # each company contiguous, even when it spans multiple pages.
+            aggregate = func.min if params.sort_dir == "asc" else func.max
+            group_score = aggregate(sort_column).over(partition_by=group_key)
+            return query.order_by(
+                order_func(group_score).nullslast(),
+                group_key.asc(),
+                order_func(sort_column).nullslast(),
+                CsvRow.id.desc(),
+            )
         return query.order_by(
-            row_group_expression(params.group_by).asc(),
+            group_key.asc(),
             order_func(sort_column).nullslast(),
             CsvRow.id.desc(),
         )
