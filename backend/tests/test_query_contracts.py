@@ -398,3 +398,35 @@ def test_company_groups_rank_by_best_numeric_resume_score(db_session):
                 for offset in range(0, len(expected), 3)
                 for row in ordered.offset(offset).limit(3).all()
             ] == expected
+
+
+def test_company_score_group_rank_uses_only_matching_owner_and_filtered_rows(db_session):
+    user = _user(db_session, "company-score-filter@jobgrid.test")
+    other = _user(db_session, "company-score-other@jobgrid.test")
+
+    def make(owner, suffix, company, score, **kwargs):
+        values = {"ats_group": "ashby", "archived": False, **kwargs}
+        return _row(db_session, owner, suffix, company_guess=company,
+                    resume_score=score, **values)
+
+    low = make(user, "rank-low", "Alpha", "60")
+    lower = make(user, "rank-lower", "Alpha", "20")
+    high = make(user, "rank-high", "Zulu", "90")
+    make(user, "rank-other-ats", "Alpha", "99", ats_group="lever")
+    make(user, "rank-archived", "Alpha", "100", archived=True)
+    make(other, "rank-other-owner", "Alpha", "1000")
+    make(user, "rank-opened", "Alpha", "98", clicked=True)
+
+    common = dict(group_by="company_guess", sort_by="resume_score",
+                  sort_dir="desc", ats_group="ashby", unopened_only=True)
+    assert _row_ids(db_session, user.id, RowQuery(**common)) == [
+        high.id, low.id, lower.id,
+    ]
+    assert _row_ids(db_session, user.id, RowQuery(**common, unique_company=True)) == [
+        high.id, low.id,
+    ]
+    # Other grouping modes retain their alphabetical grouping behavior.
+    assert _row_ids(db_session, user.id, RowQuery(
+        group_by="company_guess", sort_by="company_guess",
+        ats_group="ashby", unopened_only=True,
+    )) == [lower.id, low.id, high.id]
