@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { listOpenedLinks } from './openedLinks'
 import { serializeApplicationQuery, serializeDashboardQuery } from './queryParams'
 import { verifyCountryRows, verifyCountryExport } from './countryFilterCapability'
 import { classifyRequestFailure } from './authAvailability'
@@ -172,6 +173,7 @@ export const api = {
   getApplications: (params = {}) => client.get('/crm/applications', {
     params: serializeApplicationQuery(params, { includePagination: true, includeFalse: true }),
   }).then((r) => r.data),
+  listOpenedLinks: (params = {}) => listOpenedLinks(client, params),
   createManualApplication: (payload, requestKey) => client.post('/crm/applications', payload, {
     headers: { 'Idempotency-Key': requestKey },
   }).then((r) => r.data),
