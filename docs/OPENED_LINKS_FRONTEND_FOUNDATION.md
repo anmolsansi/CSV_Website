@@ -22,21 +22,25 @@ node --test unit/opened-links.test.mjs
 node --test unit/*.test.mjs
 npm run build
 npx playwright install chromium
-PLAYWRIGHT_JUNIT_OUTPUT_FILE=opened-links-fixture.xml \
+PLAYWRIGHT_JUNIT_OUTPUT_FILE=opened-links-preview.xml \
   npx playwright test -c playwright.opened-links.config.ts --reporter=list,junit
-python3 ../scripts/verify_junit.py opened-links-fixture.xml \
-  --label "Opened Links fixture acceptance" --min-tests 12 --max-skips 0
+python3 ../scripts/verify_junit.py opened-links-preview.xml \
+  --label "Opened Links production preview" --min-tests 12 --max-skips 0
+PLAYWRIGHT_JUNIT_OUTPUT_FILE=opened-links-strict-mode.xml \
+  npx playwright test -c playwright.opened-links.strict-mode.config.ts --reporter=list,junit
+python3 ../scripts/verify_junit.py opened-links-strict-mode.xml \
+  --label "Opened Links development Strict Mode" --min-tests 4 --max-skips 0
 ```
 
-Set `VITE_API_URL=/api` and `VITE_ENABLE_DEV_LOGIN=false` for the production-build check. The fixture config sets `VITE_API_URL=/api` for its own servers. It serves the isolated fixture on loopback port 5183 through Vite build and preview, and on 5184 through Vite development mode for React Strict Mode. Playwright intercepts the GET with synthetic responses. To check production bundle isolation, search `frontend/dist` for the fixture-only markers `Fixture query`, `fixture:read-settled`, `reads-settled`, and `panel-effects`. The search should return zero matches. The authenticated client wrapper remains part of the application bundle.
+Set `VITE_API_URL=/api` and `VITE_ENABLE_DEV_LOGIN=false` for the production-build check. Each fixture configuration sets `VITE_API_URL=/api` for its server. The preview suite serves the isolated fixture on loopback port 5183 after a Vite build. The Strict Mode suite starts the Vite development server on loopback port 5184. Playwright intercepts the GET with synthetic responses. To check production bundle isolation, search `frontend/dist` for `Fixture query`, `fixture:read-settled`, `reads-settled`, `panel-effects`, and `state-publications`. The search should return zero matches. The authenticated client wrapper remains part of the application bundle.
 
 ## Independent review findings
 
 | Finding | Corrective evidence or disposition |
 | --- | --- |
-| IR-01 | Real React development Strict Mode observes setup, cleanup and setup on each mount. Exactly one GET reaches the synthetic route per mount. The old read settles after remount while the new panel stays pending. |
-| IR-02 | A fixture-only marker commits after Axios settlement and any ensuing panel state update. Preview tests wait for it before asserting newer data or pending state after stale success, stale failure, and unmount/remount. The same-query A → B → A cases exercise distinct generations with identical query keys. |
-| IR-03 | The dedicated DEV pull request workflow runs both Chromium projects on a standard public-repository Linux runner without secrets or backend setup. It records source, base and tested merge SHAs, runs both unit suites, checks the build for fixture markers and requires both projects to appear in the 12-or-more-case JUnit report with zero skips. |
+| IR-01 | Real React development Strict Mode observes setup, cleanup and setup on each mount. Exactly one GET reaches the synthetic route per mount. The actual panel renders fresh data on initial mount and remount. A fixture-only observer of the read helper verifies zero terminal publication callbacks after unmount for HTTP 200 and 500, and exactly one terminal publication on remount. |
+| IR-02 | A fixture-only marker commits after Axios settlement and any ensuing state update. Preview tests wait for it before asserting newer data or pending state after stale success, stale failure, unmount/remount and retry. The A → B → A cases exercise distinct generations with identical query keys. The retry case settles one obsolete request while Retry is pending, then another after Retry has rendered. |
+| IR-03 | The dedicated DEV pull request workflow runs both commands on one standard public-repository Linux runner with one dependency and browser installation. It records source, base and tested merge SHAs, runs both unit suites, checks the build for fixture markers, and requires separate JUnit reports with at least 12 preview cases and 4 development cases, zero skips and zero failures. |
 | IR-04 | After a newer result renders, stale 429 and 500 responses still dispatch shared availability notices while the panel retains the newer result. Both current and stale 401 responses redirect to login. Architect approval is required for any proposal to cancel obsolete transport or alter shared interceptor behavior before route integration. |
 | IR-05 | A 429 with `Retry-After: 30` reports 30 seconds through the existing availability event. The controlled browser clock crosses that window with no extra client read or GET. The Retry button is immediately enabled and a manual click sends the same query. Enforcing a cooldown would require an architect-approved recovery policy. |
 

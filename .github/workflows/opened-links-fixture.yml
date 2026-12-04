@@ -47,19 +47,25 @@ jobs:
       - name: Verify fixture isolation from the production bundle
         run: |
           test -s dist/index.html
-          if grep -R -l -E 'Fixture query|fixture:read-settled|reads-settled|panel-effects' dist; then
+          if grep -R -l -E 'Fixture query|fixture:read-settled|reads-settled|panel-effects|state-publications' dist; then
             echo "Found Opened Links fixture code in the production bundle."
             exit 1
           fi
 
       - run: npx playwright install --with-deps chromium
-      - name: Run both Chromium fixture projects
+      - name: Run production-preview Chromium fixtures
         env:
-          PLAYWRIGHT_JUNIT_OUTPUT_FILE: opened-links-fixture.xml
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: opened-links-preview.xml
         run: |
           npx playwright --version
           npx playwright test -c playwright.opened-links.config.ts --reporter=line,junit
-          python3 ../scripts/verify_junit.py opened-links-fixture.xml \
-            --label "Opened Links fixture preview and development Strict Mode" --min-tests 12 --max-skips 0
-          grep -q 'hostname="fixture-preview"' opened-links-fixture.xml
-          grep -q 'hostname="fixture-strict-mode"' opened-links-fixture.xml
+          python3 ../scripts/verify_junit.py opened-links-preview.xml \
+            --label "Opened Links production preview" --min-tests 12 --max-skips 0
+
+      - name: Run development Strict Mode Chromium fixtures
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: opened-links-strict-mode.xml
+        run: |
+          npx playwright test -c playwright.opened-links.strict-mode.config.ts --reporter=line,junit
+          python3 ../scripts/verify_junit.py opened-links-strict-mode.xml \
+            --label "Opened Links development Strict Mode" --min-tests 4 --max-skips 0
