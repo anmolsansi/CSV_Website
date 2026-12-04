@@ -2,6 +2,7 @@ import React, { StrictMode, useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api } from '../../src/api/client'
 import OpenedLinks from '../../src/components/OpenedLinks'
+import { beginOpenedLinksRead } from '../../src/components/openedLinksRead'
 
 let readCount = 0
 const listOpenedLinks = api.listOpenedLinks
@@ -23,11 +24,26 @@ function TracedPanel({ recordEffect, ...props }) {
   return <OpenedLinks {...props} />
 }
 
+const observePublications = import.meta.env.DEV && new URLSearchParams(window.location.search).has('observe-publications')
+
+// Observe callback attempts directly. After unmount React may discard an update
+// silently, so looking at the panel DOM alone cannot prove it was never attempted.
+function PublicationProbe({ query, recordPublication }) {
+  useEffect(() => {
+    const read = beginOpenedLinksRead(api.listOpenedLinks, query, ({ status }) => {
+      recordPublication(entries => [...entries, status])
+    })
+    return read.cancel
+  }, [query, recordPublication])
+  return null
+}
+
 function Fixture() {
   const [mounted, setMounted] = useState(true)
   const [query, setQuery] = useState({ q: '', application_state: 'all', page: 1, page_size: 50 })
   const [settled, setSettled] = useState([])
   const [effects, setEffects] = useState('')
+  const [publications, setPublications] = useState([])
 
   useLayoutEffect(() => {
     const recordSettlement = ({ detail }) => setSettled(reads => [...reads, detail])
@@ -45,7 +61,10 @@ function Fixture() {
     <button type="button" onClick={() => setMounted(value => !value)}>{mounted ? 'Unmount panel' : 'Mount panel'}</button>
     <span hidden data-testid="reads-settled">{settled.join(' ')}</span>
     <span hidden data-testid="panel-effects">{effects.trim()}</span>
-    {mounted && <TracedPanel query={query} onQueryChange={setQuery} recordEffect={setEffects} />}
+    {observePublications && <span hidden data-testid="state-publications">{publications.join(' ')}</span>}
+    {mounted && (observePublications
+      ? <PublicationProbe query={query} recordPublication={setPublications} />
+      : <TracedPanel query={query} onQueryChange={setQuery} recordEffect={setEffects} />)}
   </>
 }
 createRoot(document.getElementById('root')).render(<StrictMode><Fixture /></StrictMode>)
