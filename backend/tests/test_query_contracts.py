@@ -361,3 +361,40 @@ def test_country_filter_supports_maximum_bounded_selection(db_session):
         values = ";".join(f"Country{i:03}" for i in range(250 - size, 250))
         assert _row_ids(db_session, owner.id, RowQuery(location_country_mode="include", location_countries=values)) == [matching.id]
         assert set(_row_ids(db_session, owner.id, RowQuery(location_country_mode="exclude", location_countries=values))) == {other.id, missing.id}
+
+
+def test_company_groups_rank_by_best_numeric_resume_score(db_session):
+    user = _user(db_session, "company-score-order@jobgrid.test")
+    rows = {}
+    for label, company, score in (
+        ("google-high", "Google", "98"),
+        ("google-mid", " google ", "80"),
+        ("google-low", "GOOGLE", "30"),
+        ("apple", "Apple", "87"),
+        ("zebra", "Zebra", "100"),
+        ("tie", "Beta", "87%"),
+        ("invalid", "Google", "unknown"),
+        ("missing", "Missing", None),
+        ("unknown", None, None),
+        ("google-tie", "Google", "98.0"),
+    ):
+        rows[label] = _row(
+            db_session, user, label, company_guess=company,
+            resume_score=score, resume_match_score=score,
+        )
+    for field in ("resume_score", "resume_match_score"):
+        for direction, labels in (
+            ("desc", ["zebra", "google-tie", "google-high", "google-mid", "google-low",
+                      "invalid", "apple", "tie", "unknown", "missing"]),
+            ("asc", ["google-low", "google-mid", "google-tie", "google-high", "invalid",
+                     "apple", "tie", "zebra", "unknown", "missing"]),
+        ):
+            params = RowQuery(group_by="company_guess", sort_by=field, sort_dir=direction)
+            ordered = order_row_query(build_row_query(db_session, user.id, params), params)
+            expected = [rows[label].id for label in labels]
+            assert [row.id for row in ordered.all()] == expected
+            assert [
+                row.id
+                for offset in range(0, len(expected), 3)
+                for row in ordered.offset(offset).limit(3).all()
+            ] == expected
