@@ -80,6 +80,7 @@ ROW_NUMERIC_SORT_COLUMNS = frozenset({
     "posted_age_days",
     "jd_text_length",
     "resume_match_score",
+    "resume_score",
 })
 
 
